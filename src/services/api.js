@@ -1,9 +1,4 @@
-const configuredApiUrl =
-  (typeof process !== "undefined" && process.env?.VITE_API_URL) ||
-  import.meta.env.VITE_API_URL ||
-  "https://server-alpha-one-24.vercel.app/api";
-
-const API_URL = (import.meta.env.DEV ? "/api" : configuredApiUrl).replace(/\/+$/, "");
+const API_URL = "/api";
 
 function buildUrl(path) {
   const normalizedPath = String(path).startsWith("/") ? String(path) : `/${path}`;
@@ -41,7 +36,17 @@ async function request(path, options = {}) {
 }
 
 export async function api(path, options = {}) {
-  let result = await request(path, options);
+  let result;
+  try {
+    result = await request(path, options);
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        "Could not reach the API. Check your internet connection and API deployment."
+      );
+    }
+    throw error;
+  }
 
   if (
     result.response.status === 401 &&
@@ -49,9 +54,18 @@ export async function api(path, options = {}) {
     path !== "/auth/register" &&
     path !== "/auth/refresh"
   ) {
-    const refresh = await request("/auth/refresh", { method: "POST" });
-    if (refresh.response.ok) {
-      result = await request(path, options);
+    try {
+      const refresh = await request("/auth/refresh", { method: "POST" });
+      if (refresh.response.ok) {
+        result = await request(path, options);
+      }
+    } catch (error) {
+      if (error instanceof TypeError) {
+        throw new Error(
+          "Could not reach the API. Check your internet connection and API deployment."
+        );
+      }
+      throw error;
     }
   }
 
