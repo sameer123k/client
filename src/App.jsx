@@ -1,0 +1,1625 @@
+import { createContext, useContext, useEffect, useState } from "react";
+import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowLeftRight, BadgeCheck, BarChart3, Building2, BusFront, Camera, CheckCircle2,
+  CircleDollarSign, Hash, LayoutDashboard, LogOut, Mail, MapPin, Menu, Pencil,
+  Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet,
+  X, XCircle
+} from "lucide-react";
+import { api } from "./services/api";
+
+const ToastContext = createContext(null);
+
+function ToastProvider({ children }) {
+  const [toast, setToast] = useState(null);
+
+  useEffect(() => {
+    if (!toast) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 4200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  const notify = {
+    success: (message) => setToast({ type: "success", message, id: Date.now() }),
+    error: (message) => setToast({ type: "error", message, id: Date.now() })
+  };
+
+  return (
+    <ToastContext.Provider value={notify}>
+      {children}
+      <div className="toast-region" aria-live="polite" aria-atomic="true">
+        {toast && (
+          <div key={toast.id} className={`toast toast-${toast.type}`} role={toast.type === "error" ? "alert" : "status"}>
+            {toast.type === "success" ? <CheckCircle2 size={21} /> : <XCircle size={21} />}
+            <span>{toast.message}</span>
+            <button className="toast-close" aria-label="Dismiss notification" onClick={() => setToast(null)}>
+              <X size={17} />
+            </button>
+          </div>
+        )}
+      </div>
+    </ToastContext.Provider>
+  );
+}
+
+function useToast() {
+  const context = useContext(ToastContext);
+  if (!context) throw new Error("useToast must be used within ToastProvider");
+  return context;
+}
+
+const nav = [
+  { label: "Dashboard", to: "/", icon: LayoutDashboard },
+  { label: "Vehicles", to: "/vehicles", icon: Truck },
+  { label: "Trips", to: "/trips", icon: BusFront },
+  { label: "Profit / Loss", to: "/income", icon: CircleDollarSign },
+  { label: "Balances", to: "/balances", icon: Wallet },
+  { label: "Drivers", to: "/drivers", icon: UserRound },
+  { label: "Transporters", to: "/parties", icon: Users },
+  { label: "Reports", to: "/reports", icon: BarChart3 },
+  { label: "Profile Settings", to: "/settings", icon: Settings }
+];
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AppContent />
+    </ToastProvider>
+  );
+}
+
+function AppContent() {
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const sessionQuery = useQuery({
+    queryKey: ["session"],
+    queryFn: () => api("/auth/me").catch(() => null),
+    retry: false
+  });
+
+  if (sessionQuery.isLoading) {
+    return <div className="loading-screen">Loading Transport Hisab...</div>;
+  }
+
+  const session = sessionQuery.data;
+  if (!session) return <AuthScreen />;
+
+  return (
+    <div className="app-shell">
+      {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
+        <div className="brand">
+          <div className="brand-mark"><Truck size={21} /></div>
+          <div>
+            <strong>Transport Hisab</strong>
+            <span>{session.business?.name || "Transport business"}</span>
+          </div>
+          <button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
+        </div>
+        <nav className="nav-list">
+          {nav.map((item) => (
+            <NavItem key={item.to} {...item} onNavigate={() => setSidebarOpen(false)} />
+          ))}
+        </nav>
+        <div className="sidebar-profile">
+          <div className="avatar">
+            {session.user?.profileImage
+              ? <img src={session.user.profileImage} alt="" />
+              : session.user?.name?.slice(0, 1).toUpperCase()}
+          </div>
+          <div>
+            <strong>{session.user?.name}</strong>
+            <span>{session.business?.name || "Transport business"}</span>
+          </div>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <button className="menu-button" onClick={() => setSidebarOpen(true)}><Menu size={20} /></button>
+          <div className="search-box"><Search size={17} /><input placeholder="Search trips, vehicles, parties..." /></div>
+          <div className="topbar-actions">
+            <button className="quick-add" onClick={() => setQuickAddOpen(true)}>+ Quick Add</button>
+            <LogoutButton />
+          </div>
+        </header>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/vehicles" element={<VehiclesPage />} />
+          <Route path="/trips" element={<TripsPage />} />
+          <Route path="/income" element={<ProfitLossPage />} />
+          <Route path="/balances" element={<BalancesPage />} />
+          <Route path="/drivers" element={<DriversPage />} />
+          <Route path="/parties" element={<TransportersPage />} />
+          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/settings" element={<ProfileSettings session={session} />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </main>
+      {quickAddOpen && <TripFormModal onClose={() => setQuickAddOpen(false)} />}
+    </div>
+  );
+}
+
+function NavItem({ label, to, icon: Icon, onNavigate }) {
+  const location = useLocation();
+  const active = location.pathname === to || (to !== "/" && location.pathname.startsWith(to));
+  return (
+    <Link className={`nav-item ${active ? "active" : ""}`} to={to} onClick={onNavigate}>
+      <Icon size={18} /><span>{label}</span>
+    </Link>
+  );
+}
+
+function LogoutButton() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const mutation = useMutation({
+    mutationFn: () => api("/auth/logout", { method: "POST" }),
+    onSuccess: () => {
+      toast.success("You have logged out successfully.");
+      queryClient.invalidateQueries({ queryKey: ["session"] });
+    },
+    onError: (error) => toast.error(error.message || "Logout failed. Please try again.")
+  });
+  return (
+    <button
+      className="logout-button"
+      onClick={() => mutation.mutate()}
+      disabled={mutation.isPending}
+      aria-label={mutation.isPending ? "Logging out" : "Logout"}
+      title={mutation.isPending ? "Logging out" : "Logout"}
+    >
+      <LogOut size={17} aria-hidden="true" />
+      <span>{mutation.isPending ? "Logging out…" : "Logout"}</span>
+    </button>
+  );
+}
+
+function Dashboard() {
+  const vehicles = useQuery({
+    queryKey: ["vehicles", "dashboard"],
+    queryFn: () => api("/vehicles?limit=100")
+  });
+  const tripsQuery = useQuery({
+    queryKey: ["trips", "all"],
+    queryFn: fetchAllTrips
+  });
+  const trips = tripsQuery.data || [];
+  const activeCount = vehicles.data?.filter((vehicle) => vehicle.status === "active").length ?? 0;
+  const todayKey = dateKey(new Date());
+  const today = sumTripFinancials(trips.filter((trip) => dateKey(trip.tripDate) === todayKey));
+  const currentMonth = new Date();
+  const month = sumTripFinancials(trips.filter((trip) => {
+    const date = new Date(trip.tripDate);
+    return date.getFullYear() === currentMonth.getFullYear() && date.getMonth() === currentMonth.getMonth();
+  }));
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Today</p><h1>Business Overview</h1></div>
+        <Link className="primary-button" to="/trips">+ New Trip</Link>
+      </div>
+      <div className="stat-grid">
+        <StatCard title="Total Vehicles" value={String(vehicles.data?.length ?? 0)} detail={`${activeCount} active`} />
+        <StatCard
+          title="Today's Income"
+          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(today.income))}
+          detail={tripsQuery.isError ? "Trip data unavailable" : `${today.tripCount} trips`}
+        />
+        <StatCard
+          title="Today's Expenses"
+          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(today.expenses))}
+          detail={tripsQuery.isError ? "Trip data unavailable" : "From today's trips"}
+        />
+        <StatCard
+          title="Monthly Profit / Loss"
+          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(month.profit))}
+          detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus trip expenses"}
+        />
+      </div>
+      <div className="dashboard-grid">
+        <section className="panel">
+          <div className="panel-heading"><div><p className="eyebrow">Financial flow</p><h2>Income vs Expenses</h2></div></div>
+          {tripsQuery.isError ? <div className="empty-chart"><span>Financial data could not be loaded.</span></div> : (
+            <div className="financial-flow">
+              <div><span>Trip income</span><strong>{tripsQuery.isLoading ? "—" : formatRupees(centsToMoney(month.income))}</strong></div>
+              <div><span>Trip expenses</span><strong>{tripsQuery.isLoading ? "—" : formatRupees(centsToMoney(month.expenses))}</strong></div>
+              <div className={`financial-net ${month.profit < 0n ? "is-loss" : ""}`}>
+                <span>Net {month.profit < 0n ? "loss" : "profit"} this month</span>
+                <strong>{tripsQuery.isLoading ? "—" : formatRupees(centsToMoney(month.profit))}</strong>
+              </div>
+            </div>
+          )}
+        </section>
+        <section className="panel">
+          <div className="panel-heading"><div><p className="eyebrow">Attention</p><h2>Reminders</h2></div></div>
+          <div className="empty-list">No upcoming document expirations</div>
+        </section>
+      </div>
+      <section className="panel">
+        <div className="panel-heading"><div><p className="eyebrow">Latest activity</p><h2>Recent Trips</h2></div></div>
+        {tripsQuery.isLoading ? <div className="empty-list">Loading recent trips...</div> : tripsQuery.isError ? (
+          <div className="empty-list">Recent trips could not be loaded.</div>
+        ) : trips.length ? (
+          <div className="dashboard-recent-table">
+            <table>
+              <thead><tr><th>Trip / Date</th><th>Vehicle</th><th>Route</th><th>Transporter</th><th>Profit / Loss</th></tr></thead>
+              <tbody>{trips.slice(0, 5).map((trip) => {
+                const profit = calculateTripProfitCents(trip);
+                return <tr key={trip._id}>
+                  <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                  <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                  <td>{trip.sourceLocation}<ArrowLeftRight size={13} className="route-arrow" />{trip.destinationLocation}</td>
+                  <td>{getTripTransporterLabel(trip)}</td>
+                  <td className={profit < 0n ? "financial-loss" : "financial-profit"}>{trip.tripStatus === "cancelled" ? "—" : formatRupees(centsToMoney(profit))}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+          </div>
+        ) : <div className="empty-list">No trips recorded yet. <Link to="/trips">Create your first trip</Link></div>}
+      </section>
+    </div>
+  );
+}
+
+function StatCard({ title, value, detail }) {
+  return <article className="stat-card"><span>{title}</span><strong>{value}</strong><small>{detail}</small></article>;
+}
+
+function VehiclesPage() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [showForm, setShowForm] = useState(false);
+  const [editingVehicle, setEditingVehicle] = useState(null);
+  const [error, setError] = useState("");
+  const vehicles = useQuery({
+    queryKey: ["vehicles"],
+    queryFn: () => api("/vehicles?limit=100")
+  });
+  const saveVehicle = useMutation({
+    mutationFn: ({ id, data }) => api(id ? `/vehicles/${id}` : "/vehicles", {
+      method: id ? "PATCH" : "POST",
+      body: JSON.stringify(data)
+    }),
+    onSuccess: () => {
+      setShowForm(false);
+      setEditingVehicle(null);
+      setError("");
+      queryClient.invalidateQueries({ queryKey: ["vehicles"] });
+      toast.success(editingVehicle ? "Vehicle updated successfully." : "Vehicle added successfully.");
+    },
+    onError: (mutationError) => setError(mutationError.message)
+  });
+
+  function openVehicleForm(vehicle = null) {
+    setEditingVehicle(vehicle);
+    setError("");
+    setShowForm(true);
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    saveVehicle.mutate({
+      id: editingVehicle?._id,
+      data: {
+        registrationNumber: String(form.get("registrationNumber")).trim(),
+        vehicleType: String(form.get("vehicleType")).trim(),
+        model: String(form.get("model") || "").trim(),
+        make: String(form.get("make") || "").trim(),
+        status: String(form.get("status") || "active")
+      }
+    });
+  }
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Fleet</p><h1>Vehicles</h1></div>
+      <button className="primary-button" onClick={() => openVehicleForm()}>+ Add Vehicle</button>
+      </div>
+      {showForm && (
+      <form className="form-panel" onSubmit={submit} key={editingVehicle?._id || "new-vehicle"}>
+          <div className="form-row">
+          <label>Registration Number<input name="registrationNumber" defaultValue={editingVehicle?.registrationNumber || ""} required placeholder="MH 12 AB 1234" /></label>
+          <label>Vehicle Type<input name="vehicleType" defaultValue={editingVehicle?.vehicleType || ""} required placeholder="Truck / Container / Tempo" /></label>
+          <label>Make<input name="make" defaultValue={editingVehicle?.make || ""} placeholder="Tata" /></label>
+          <label>Model<input name="model" defaultValue={editingVehicle?.model || ""} placeholder="407" /></label>
+          <label>Status<select name="status" defaultValue={editingVehicle?.status || "active"}>
+            <option value="active">Active</option><option value="inactive">Inactive</option><option value="maintenance">Maintenance</option>
+          </select></label>
+          </div>
+          {error && <div className="form-error">{error}</div>}
+        <div className="form-actions">
+          <button type="button" className="secondary-button" onClick={() => { setShowForm(false); setEditingVehicle(null); }}>Cancel</button>
+          <button className="primary-button" disabled={saveVehicle.isPending}>{saveVehicle.isPending ? "Saving..." : editingVehicle ? "Update Vehicle" : "Save Vehicle"}</button>
+        </div>
+        </form>
+      )}
+      {vehicles.isLoading ? <div className="panel">Loading vehicles...</div> : vehicles.data?.length ? (
+        <div className="table-panel">
+          <table><thead><tr><th>Registration</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>
+            {vehicles.data.map((vehicle) => <tr key={vehicle._id}>
+              <td><strong>{vehicle.registrationNumber}</strong></td><td>{vehicle.vehicleType}</td>
+              <td><span className={`status ${vehicle.status}`}>{vehicle.status}</span></td>
+              <td><button className="icon-action" aria-label={`Edit ${vehicle.registrationNumber}`} title="Edit vehicle" onClick={() => openVehicleForm(vehicle)}><Pencil size={16} /></button></td>
+            </tr>)}
+          </tbody></table>
+        </div>
+      ) : (
+        <section className="empty-panel"><Truck size={36} /><h2>Add your first vehicle</h2><p>Start by recording a registration number and vehicle type.</p><button className="primary-button" onClick={() => openVehicleForm()}>Add Vehicle</button></section>
+      )}
+    </div>
+  );
+}
+
+function TransportersPage() {
+  const [search, setSearch] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [editingTransporter, setEditingTransporter] = useState(null);
+  const [viewingTransporter, setViewingTransporter] = useState(null);
+  const transporters = useQuery({
+    queryKey: ["transporters", search],
+    queryFn: () => api(`/transporters${search ? `?search=${encodeURIComponent(search)}` : ""}`)
+  });
+
+  function addTransporter() {
+    setEditingTransporter(null);
+    setShowForm(true);
+  }
+
+  function editTransporter(transporter) {
+    setViewingTransporter(null);
+    setEditingTransporter(transporter);
+    setShowForm(true);
+  }
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Contacts</p><h1>Transporters</h1></div>
+        <button className="primary-button" onClick={addTransporter}>+ Add transporter</button>
+      </div>
+      <div className="transporter-toolbar">
+        <p>Save transporter contacts and business cards so they’re ready when you create a trip.</p>
+        <label className="trip-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search transporters or phone numbers" /></label>
+      </div>
+      {transporters.isLoading ? <div className="panel">Loading transporters...</div> : transporters.isError ? (
+        <section className="empty-panel"><h2>Transporters could not be loaded</h2><p>{transporters.error.message}</p><button className="secondary-button" onClick={() => transporters.refetch()}>Try again</button></section>
+      ) : transporters.data?.length ? (
+        <div className="transporter-grid">
+          {transporters.data.map((transporter) => (
+            <article className="transporter-card" key={transporter._id}>
+              <div className="transporter-card-heading">
+                <div className="transporter-card-icon"><Truck size={20} /></div>
+                <div><h2>{transporter.transportName}</h2><p>{transporter.transporterName}</p></div>
+              </div>
+              <div className="transporter-card-contact">
+                <span><Phone size={15} />{transporter.mobile}</span>
+              </div>
+              <div className="transporter-card-actions">
+                <button className="secondary-button" onClick={() => setViewingTransporter(transporter)}>Business card / details</button>
+                <button className="icon-action" aria-label={`Edit ${transporter.transportName}`} title="Edit transporter" onClick={() => editTransporter(transporter)}><Pencil size={16} /></button>
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <section className="empty-panel"><Users size={36} /><h2>{search ? "No matching transporters" : "No transporters saved yet"}</h2><p>{search ? "Try another name or phone number." : "Add a transporter once and select them every time you create a trip."}</p>{!search && <button className="primary-button" onClick={addTransporter}>Add your first transporter</button>}</section>
+      )}
+      {showForm && <TransporterForm transporter={editingTransporter} onClose={() => setShowForm(false)} />}
+      {viewingTransporter && <TransporterDetailsModal transporter={viewingTransporter} onClose={() => setViewingTransporter(null)} onEdit={editTransporter} />}
+    </div>
+  );
+}
+
+function TransporterForm({ transporter, onClose }) {
+  const isEditing = Boolean(transporter?._id);
+  const details = useQuery({
+    queryKey: ["transporters", transporter?._id],
+    queryFn: () => api(`/transporters/${transporter._id}`),
+    enabled: isEditing
+  });
+
+  if (isEditing && details.isLoading) {
+    return <div className="modal-backdrop"><section className="trip-modal transporter-modal"><div className="panel">Loading transporter details...</div></section></div>;
+  }
+  if (isEditing && details.isError) {
+    return <div className="modal-backdrop"><section className="trip-modal transporter-modal"><div className="form-error">{details.error.message}</div><button className="secondary-button" onClick={onClose}>Close</button></section></div>;
+  }
+
+  return <TransporterFormFields key={transporter?._id || "new"} transporter={details.data || null} onClose={onClose} />;
+}
+
+function TransporterFormFields({ transporter, onClose }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [businessCardImage, setBusinessCardImage] = useState(transporter?.businessCardImage || "");
+  const [error, setError] = useState("");
+  const saveTransporter = useMutation({
+    mutationFn: (data) => api(transporter ? `/transporters/${transporter._id}` : "/transporters", {
+      method: transporter ? "PATCH" : "POST",
+      body: JSON.stringify(data)
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["transporters"] });
+      await queryClient.invalidateQueries({ queryKey: ["trips"] });
+      toast.success(transporter ? "Transporter details updated." : "Transporter added successfully.");
+      onClose();
+    },
+    onError: (saveError) => {
+      setError(saveError.message || "Could not save this transporter.");
+      toast.error(saveError.message || "Could not save this transporter.");
+    }
+  });
+
+  async function selectBusinessCard(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Choose a JPG, PNG or WebP business card photo.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      setError("The business card photo must be 512 KB or smaller.");
+      event.target.value = "";
+      return;
+    }
+    try {
+      const imageData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Could not read the selected business card."));
+        reader.readAsDataURL(file);
+      });
+      setBusinessCardImage(String(imageData));
+    } catch (imageError) {
+      setError(imageError.message);
+    }
+    event.target.value = "";
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    setError("");
+    const form = new FormData(event.currentTarget);
+    saveTransporter.mutate({
+      transportName: String(form.get("transportName")).trim(),
+      transporterName: String(form.get("transporterName")).trim(),
+      mobile: String(form.get("mobile")).trim(),
+      businessCardImage
+    });
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="trip-modal transporter-modal" role="dialog" aria-modal="true" aria-labelledby="transporter-form-title">
+        <header className="trip-modal-header">
+          <div><p className="eyebrow">Contact book</p><h2 id="transporter-form-title">{transporter ? "Edit transporter" : "Add transporter"}</h2></div>
+          <button type="button" className="modal-close" aria-label="Close form" onClick={onClose}><X size={20} /></button>
+        </header>
+        <form className="transporter-form" onSubmit={submit}>
+          <div className="transporter-form-grid">
+            <label>Transport name<input name="transportName" defaultValue={transporter?.transportName || ""} placeholder="e.g. North Star Logistics" required maxLength={120} /></label>
+            <label>Transporter name<input name="transporterName" defaultValue={transporter?.transporterName || ""} placeholder="Contact person’s name" required maxLength={100} /></label>
+            <label>Contact number<input name="mobile" type="tel" defaultValue={transporter?.mobile || ""} placeholder="10-digit mobile number" required minLength={10} maxLength={20} /></label>
+          </div>
+          <div className="business-card-field">
+            <div className="business-card-copy"><strong>Business card photo</strong><span>Keep a photo of their card for future reference. JPG, PNG or WebP · up to 512 KB.</span></div>
+            {businessCardImage && <img className="business-card-preview" src={businessCardImage} alt="Business card preview" />}
+            <div className="business-card-actions">
+              <label className="secondary-button business-card-upload"><Camera size={16} />{businessCardImage ? "Replace photo" : "Upload photo"}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={selectBusinessCard} /></label>
+              {businessCardImage && <button className="text-button" type="button" onClick={() => setBusinessCardImage("")}>Remove photo</button>}
+            </div>
+          </div>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <footer className="trip-modal-actions">
+            <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
+            <button className="primary-button" disabled={saveTransporter.isPending}>{saveTransporter.isPending ? "Saving..." : "Save transporter"}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function TransporterDetailsModal({ transporter, onClose, onEdit }) {
+  const details = useQuery({
+    queryKey: ["transporters", transporter._id],
+    queryFn: () => api(`/transporters/${transporter._id}`)
+  });
+  const current = details.data || transporter;
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="trip-modal transporter-modal" role="dialog" aria-modal="true" aria-labelledby="transporter-details-title">
+        <header className="trip-modal-header">
+          <div><p className="eyebrow">Saved contact</p><h2 id="transporter-details-title">{current.transportName}</h2></div>
+          <button type="button" className="modal-close" aria-label="Close details" onClick={onClose}><X size={20} /></button>
+        </header>
+        {details.isLoading ? <div className="panel">Loading contact details...</div> : details.isError ? (
+          <div className="form-error">{details.error.message}</div>
+        ) : (
+          <div className="transporter-details">
+            <h3>{current.transporterName}</h3>
+            <p><Phone size={16} />{current.mobile}</p>
+            {current.businessCardImage
+              ? <img className="business-card-full" src={current.businessCardImage} alt={`${current.transportName} business card`} />
+              : <div className="business-card-empty">No business card photo uploaded.</div>}
+            <div className="transporter-detail-actions">
+              <button className="secondary-button" onClick={onClose}>Close</button>
+              <button className="primary-button" onClick={() => onEdit(current)}>Edit details</button>
+            </div>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function TripsPage() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [vehicleFilter, setVehicleFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [editingTrip, setEditingTrip] = useState(null);
+  const trips = useQuery({
+    queryKey: ["trips", "all"],
+    queryFn: fetchAllTrips
+  });
+  const vehicles = useQuery({
+    queryKey: ["vehicles", "trip-filters"],
+    queryFn: () => api("/vehicles?limit=100")
+  });
+  const deleteTrip = useMutation({
+    mutationFn: (tripId) => api(`/trips/${tripId}`, { method: "DELETE" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trips"] });
+      toast.success("Trip deleted successfully.");
+    },
+    onError: (error) => toast.error(error.message || "Could not delete the trip.")
+  });
+
+  function removeTrip(trip) {
+    if (window.confirm(`Delete trip ${trip.tripNumber}? This hides it from your trip list.`)) {
+      deleteTrip.mutate(trip._id);
+    }
+  }
+
+  const allTrips = trips.data || [];
+  const searchTerm = search.trim().toLocaleLowerCase();
+  const filteredTrips = allTrips.filter((trip) => {
+    const tripDate = new Date(trip.tripDate).toISOString().slice(0, 10);
+    const vehicleId = typeof trip.vehicleId === "object" ? trip.vehicleId?._id : trip.vehicleId;
+    const searchable = [
+      trip.tripNumber,
+      getTripTransporterLabel(trip),
+      trip.transporterId?.mobile,
+      trip.sourceLocation,
+      trip.destinationLocation,
+      trip.vehicleId?.registrationNumber
+    ].filter(Boolean).join(" ").toLocaleLowerCase();
+    return (!searchTerm || searchable.includes(searchTerm)) &&
+      (!statusFilter || trip.tripStatus === statusFilter) &&
+      (!vehicleFilter || vehicleId === vehicleFilter) &&
+      (!dateFrom || tripDate >= dateFrom) &&
+      (!dateTo || tripDate <= dateTo);
+  });
+  const totals = sumTripFinancials(filteredTrips);
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Trip register</p><h1>Trips</h1></div>
+        <button className="primary-button" onClick={() => setEditingTrip({})}>+ Add Trip</button>
+      </div>
+      <div className="trip-toolbar">
+        <label className="trip-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search trip, vehicle, transporter or route" /></label>
+        <span>{filteredTrips.length} of {allTrips.length} trips</span>
+      </div>
+      <div className="trip-filters">
+        <label>Status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+          <option value="">All statuses</option><option value="planned">Planned</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
+        </select></label>
+        <label>Vehicle<select value={vehicleFilter} onChange={(event) => setVehicleFilter(event.target.value)}>
+          <option value="">All vehicles</option>
+          {vehicles.data?.map((vehicle) => <option value={vehicle._id} key={vehicle._id}>{vehicle.registrationNumber}</option>)}
+        </select></label>
+        <label>From date<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+        <label>To date<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+      </div>
+      {!trips.isLoading && !trips.isError && (
+        <div className="stat-grid financial-stat-grid">
+          <StatCard title="Trips shown" value={String(totals.tripCount)} detail="Cancelled trips excluded from financial totals" />
+          <StatCard title="Trip expenses" value={formatRupees(centsToMoney(totals.expenses))} detail="For selected trips" />
+          <StatCard title={totals.profit < 0n ? "Net loss" : "Net profit"} value={formatRupees(centsToMoney(totals.profit))} detail="Freight minus recorded expenses" />
+        </div>
+      )}
+      {trips.isLoading ? <div className="panel">Loading trips...</div> : trips.isError ? (
+        <section className="empty-panel"><h2>Trips could not be loaded</h2><p>{trips.error.message}</p><button className="secondary-button" onClick={() => trips.refetch()}>Try again</button></section>
+      ) : filteredTrips.length ? (
+        <div className="table-panel">
+          <table className="trips-table">
+            <thead><tr><th>Trip / Date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Freight / Balance</th><th>Trip expenses</th><th>Profit / Loss</th><th>POD</th><th>Actions</th></tr></thead>
+            <tbody>{filteredTrips.map((trip) => (
+              <tr key={trip._id}>
+                <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                <td>{trip.sourceLocation}<ArrowLeftRight size={13} className="route-arrow" />{trip.destinationLocation}</td>
+                <td>{getTripTransporterLabel(trip)}</td>
+                <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                <td><strong>{formatRupees(trip.totalFreight)}</strong><small>Balance {formatRupees(trip.balanceFreight)}</small></td>
+                <td>{formatRupees(sumTripExpenses(trip))}</td>
+                <td className={calculateTripProfitCents(trip) < 0n ? "financial-loss" : "financial-profit"}>
+                  {trip.tripStatus === "cancelled" ? "—" : formatRupees(centsToMoney(calculateTripProfitCents(trip)))}
+                </td>
+                <td><span className={`status pod-${trip.podStatus}`}>{podLabel(trip.podStatus)}</span></td>
+                <td><div className="trip-actions">
+                  <button className="icon-action" aria-label={`Edit ${trip.tripNumber}`} title="Edit trip" onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
+                  <button className="icon-action delete" aria-label={`Delete ${trip.tripNumber}`} title="Delete trip" disabled={deleteTrip.isPending} onClick={() => removeTrip(trip)}><Trash2 size={16} /></button>
+                </div></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : (
+        <section className="empty-panel"><Truck size={36} /><h2>{allTrips.length ? "No trips match these filters" : "No trips yet"}</h2><p>{allTrips.length ? "Try changing the search or filters." : "Add your first trip using Quick Add or the button below."}</p>{!allTrips.length && <button className="primary-button" onClick={() => setEditingTrip({})}>Add Trip</button>}</section>
+      )}
+      {editingTrip && <TripFormModal trip={editingTrip._id ? editingTrip : null} onClose={() => setEditingTrip(null)} />}
+    </div>
+  );
+}
+
+function ProfitLossPage() {
+  const tripsQuery = useQuery({
+    queryKey: ["trips", "all"],
+    queryFn: fetchAllTrips
+  });
+  const trips = tripsQuery.data || [];
+  const totals = sumTripFinancials(trips);
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Financial summary</p><h1>Profit / Loss</h1></div>
+      </div>
+      <p className="financial-explainer">Calculated from trip freight minus diesel, FASTag, driver and other trip expenses. Cancelled trips are excluded.</p>
+      <div className="stat-grid financial-stat-grid report-stat-grid">
+        <StatCard title="Total Trip Income" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.income))} detail={tripsQuery.isError ? "Trip data unavailable" : `${totals.tripCount} active trips`} />
+        <StatCard title="Total Trip Expenses" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.expenses))} detail={tripsQuery.isError ? "Trip data unavailable" : "Recorded trip costs"} />
+        <StatCard
+          title={tripsQuery.isLoading || tripsQuery.isError ? "Net Profit / Loss" : totals.profit < 0n ? "Net Loss" : "Net Profit"}
+          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.profit))}
+          detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus expenses"}
+        />
+      </div>
+      {tripsQuery.isLoading ? <div className="panel">Calculating trip results...</div> : tripsQuery.isError ? (
+        <section className="empty-panel"><h2>Profit / loss could not be calculated</h2><p>{tripsQuery.error.message}</p></section>
+      ) : totals.tripCount ? (
+        <div className="table-panel">
+          <table className="trips-table">
+            <thead><tr><th>Trip / Date</th><th>Transporter</th><th>Vehicle</th><th>Freight income</th><th>Trip expenses</th><th>Profit / Loss</th></tr></thead>
+            <tbody>{trips.filter((trip) => trip.tripStatus !== "cancelled").map((trip) => {
+              const profit = calculateTripProfitCents(trip);
+              return (
+                <tr key={trip._id}>
+                  <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                  <td>{getTripTransporterLabel(trip)}</td>
+                  <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                  <td>{formatRupees(trip.totalFreight)}</td>
+                  <td>{formatRupees(sumTripExpenses(trip))}</td>
+                  <td className={profit < 0n ? "financial-loss" : "financial-profit"}>{formatRupees(centsToMoney(profit))}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      ) : (
+        <section className="empty-panel"><CircleDollarSign size={36} /><h2>No trip financials yet</h2><p>Add trips to see freight income, costs and profit or loss.</p></section>
+      )}
+    </div>
+  );
+}
+
+function BalancesPage() {
+  const [selectedTransporter, setSelectedTransporter] = useState("");
+  const tripsQuery = useQuery({
+    queryKey: ["trips", "all"],
+    queryFn: fetchAllTrips
+  });
+  const transportersQuery = useQuery({
+    queryKey: ["transporters"],
+    queryFn: () => api("/transporters")
+  });
+  const trips = (tripsQuery.data || []).filter((trip) => trip.tripStatus !== "cancelled");
+  const transporters = getTransporters(trips, transportersQuery.data || []);
+  const selectedKey = selectedTransporter;
+  const selectedTrips = selectedKey
+    ? trips.filter((trip) => getTripTransporterKey(trip) === selectedKey)
+    : [];
+  const totals = selectedTrips.reduce((current, trip) => ({
+    freight: current.freight + moneyInCents(trip.totalFreight),
+    advances: current.advances + moneyInCents(trip.advance),
+    balance: current.balance + calculateTripBalanceCents(trip)
+  }), { freight: 0n, advances: 0n, balance: 0n });
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Receivables</p><h1>Transporter Balances</h1></div>
+      </div>
+      <p className="financial-explainer">Choose a transporter to see all linked trips, advances received and the amount still due.</p>
+      <section className="balance-filter-card">
+        <label htmlFor="balance-transporter">Select transporter</label>
+        <select
+          id="balance-transporter"
+          value={selectedTransporter}
+          onChange={(event) => setSelectedTransporter(event.target.value)}
+          disabled={tripsQuery.isLoading || transportersQuery.isLoading || !transporters.length}
+        >
+          <option value="">{tripsQuery.isLoading || transportersQuery.isLoading ? "Loading transporters..." : "Choose a transporter"}</option>
+          {transporters.map((transporter) => (
+            <option value={transporter.key} key={transporter.key}>
+              {transporter.name} · {transporter.mobile || "No contact number"} · {transporter.tripCount} {transporter.tripCount === 1 ? "trip" : "trips"}
+            </option>
+          ))}
+        </select>
+      </section>
+
+      {tripsQuery.isError || transportersQuery.isError ? (
+        <section className="empty-panel"><h2>Balances could not be loaded</h2><p>{tripsQuery.error?.message || transportersQuery.error?.message}</p></section>
+      ) : !tripsQuery.isLoading && !transportersQuery.isLoading && !transporters.length ? (
+        <section className="empty-panel"><Wallet size={36} /><h2>No transporter balances yet</h2><p>Add a transporter, then select them while creating a trip to track outstanding balances.</p></section>
+      ) : selectedTransporter ? (
+        <>
+          <div className="stat-grid balance-stat-grid">
+            <StatCard title="Total Balance Due" value={formatRupees(centsToMoney(totals.balance))} detail={`Across ${selectedTrips.length} trips`} />
+            <StatCard title="Total Freight" value={formatRupees(centsToMoney(totals.freight))} detail="Freight recorded" />
+            <StatCard title="Advance Received" value={formatRupees(centsToMoney(totals.advances))} detail="Deducted from balance" />
+          </div>
+          {selectedTrips.length ? (
+            <div className="table-panel">
+              <table className="trips-table">
+                <thead><tr><th>Trip / Date</th><th>Route</th><th>Vehicle</th><th>Total freight</th><th>Advance received</th><th>Trip balance</th></tr></thead>
+                <tbody>{selectedTrips.map((trip) => (
+                  <tr key={trip._id}>
+                    <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                    <td>{trip.sourceLocation}<ArrowLeftRight size={13} className="route-arrow" />{trip.destinationLocation}</td>
+                    <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                    <td>{formatRupees(trip.totalFreight)}</td>
+                    <td>{formatRupees(trip.advance)}</td>
+                    <td className="balance-due">{formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          ) : (
+            <section className="empty-panel"><h2>No active trips for this transporter</h2><p>Cancelled trips are not included in the outstanding balance.</p></section>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+function TripFormModal({ trip = null, onClose }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const editing = Boolean(trip);
+  const [error, setError] = useState("");
+  const [form, setForm] = useState(() => ({
+    vehicleId: typeof trip?.vehicleId === "object" ? trip.vehicleId?._id : trip?.vehicleId || "",
+    transporterId: typeof trip?.transporterId === "object" ? trip.transporterId?._id : trip?.transporterId || "",
+    tripDate: trip?.tripDate ? new Date(trip.tripDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
+    sourceLocation: trip?.sourceLocation || "",
+    destinationLocation: trip?.destinationLocation || "",
+    transporterName: typeof trip?.transporterId === "object" && trip.transporterId
+      ? formatTransporterLabel(trip.transporterId)
+      : trip?.transporterName || "",
+    totalFreight: decimalString(trip?.totalFreight),
+    advance: decimalString(trip?.advance),
+    dieselExpense: decimalString(trip?.dieselExpense),
+    fastagRecharge: decimalString(trip?.fastagRecharge),
+    driverExpense: decimalString(trip?.driverExpense),
+    extraExpense: decimalString(trip?.extraExpense),
+    podStatus: normalizePodStatus(trip?.podStatus),
+    tripStatus: trip?.tripStatus || "completed"
+  }));
+  const vehicles = useQuery({
+    queryKey: ["vehicles", "trip-form"],
+    queryFn: () => api("/vehicles?limit=100")
+  });
+  const transporters = useQuery({
+    queryKey: ["transporters", "trip-form"],
+    queryFn: () => api("/transporters")
+  });
+  const saveTrip = useMutation({
+    mutationFn: (data) => api(editing ? `/trips/${trip._id}` : "/trips", {
+      method: editing ? "PATCH" : "POST",
+      body: JSON.stringify(data)
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trips"] });
+      toast.success(editing ? "Trip updated successfully." : "Trip added successfully.");
+      onClose();
+    },
+    onError: (saveError) => setError(saveError.message || "Could not save this trip.")
+  });
+
+  function updateField(event) {
+    const { name, value } = event.target;
+    setForm((current) => ({ ...current, [name]: value }));
+  }
+
+  function selectTransporter(event) {
+    const { value } = event.target;
+    if (value === "legacy") {
+      setForm((current) => ({ ...current, transporterId: "" }));
+      return;
+    }
+    const selected = transporters.data?.find((transporter) => transporter._id === value);
+    setForm((current) => ({
+      ...current,
+      transporterId: selected?._id || "",
+      transporterName: selected ? formatTransporterLabel(selected) : ""
+    }));
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    setError("");
+    if (!form.vehicleId) {
+      setError("Select a vehicle before saving the trip.");
+      return;
+    }
+    if (!form.transporterId && !form.transporterName) {
+      setError("Add and select a transporter before saving the trip.");
+      return;
+    }
+    if (moneyInCents(form.advance) > moneyInCents(form.totalFreight)) {
+      setError("Advance cannot be greater than total freight.");
+      return;
+    }
+    saveTrip.mutate({
+      ...form,
+      balanceFreight: centsToMoney(moneyInCents(form.totalFreight) - moneyInCents(form.advance))
+    });
+  }
+
+  const balance = centsToMoney(moneyInCents(form.totalFreight) - moneyInCents(form.advance));
+  const hasVehicles = vehicles.data?.length > 0;
+  const hasTransporters = transporters.data?.length > 0;
+  const transporterSelection = form.transporterId || (form.transporterName ? "legacy" : "");
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="trip-modal" role="dialog" aria-modal="true" aria-labelledby="trip-modal-title">
+        <header className="trip-modal-header">
+          <div><p className="eyebrow">{editing ? "Update record" : "New trip record"}</p><h2 id="trip-modal-title">{editing ? "Edit Trip" : "Quick Add Trip"}</h2></div>
+          <button type="button" className="modal-close" aria-label="Close form" onClick={onClose}><X size={20} /></button>
+        </header>
+        {vehicles.isError && <div className="form-error">Could not load vehicles: {vehicles.error.message}</div>}
+        {transporters.isError && <div className="form-error">Could not load transporters: {transporters.error.message}</div>}
+        {!vehicles.isLoading && !vehicles.isError && !hasVehicles && (
+          <div className="trip-form-notice">Add a vehicle first in Vehicles before creating a trip.</div>
+        )}
+        {!transporters.isLoading && !transporters.isError && !hasTransporters && !form.transporterName && (
+          <div className="trip-form-notice">Add a transporter first in <Link to="/parties" onClick={onClose}>Transporters</Link>.</div>
+        )}
+        <form className="trip-form" onSubmit={submit}>
+          <div className="trip-form-grid">
+            <label>Vehicle number<select name="vehicleId" value={form.vehicleId} onChange={updateField} required>
+              <option value="">Select vehicle</option>
+              {vehicles.data?.map((vehicle) => <option value={vehicle._id} key={vehicle._id}>{vehicle.registrationNumber} · {vehicle.vehicleType}</option>)}
+            </select></label>
+            <label>Trip date<input type="date" name="tripDate" value={form.tripDate} onChange={updateField} required /></label>
+            <label>From<input name="sourceLocation" value={form.sourceLocation} onChange={updateField} placeholder="Loading location" maxLength={120} required /></label>
+            <label>To<input name="destinationLocation" value={form.destinationLocation} onChange={updateField} placeholder="Delivery location" maxLength={120} required /></label>
+            <label className="trip-form-wide">Transporter<select name="transporterId" value={transporterSelection} onChange={selectTransporter} required disabled={transporters.isLoading || transporters.isError}>
+              <option value="">Select transporter</option>
+              {form.transporterName && !form.transporterId && <option value="legacy">{form.transporterName} (previous trip record)</option>}
+              {transporters.data?.map((transporter) => (
+                <option value={transporter._id} key={transporter._id}>
+                  {formatTransporterLabel(transporter)} · {transporter.mobile}
+                </option>
+              ))}
+            </select></label>
+          </div>
+
+          <div className="trip-section-title">Freight details</div>
+          <div className="trip-form-grid trip-money-grid">
+            <MoneyField label="Total freight" name="totalFreight" value={form.totalFreight} onChange={updateField} />
+            <MoneyField label="Advance" name="advance" value={form.advance} onChange={updateField} />
+            <label>Balance freight<input value={balance} readOnly aria-describedby="balance-help" /><small id="balance-help">Auto-calculated: freight minus advance</small></label>
+          </div>
+
+          <div className="trip-section-title">Trip expenses</div>
+          <div className="trip-form-grid trip-money-grid">
+            <MoneyField label="Diesel" name="dieselExpense" value={form.dieselExpense} onChange={updateField} />
+            <MoneyField label="FASTag recharge" name="fastagRecharge" value={form.fastagRecharge} onChange={updateField} />
+            <MoneyField label="Driver expense" name="driverExpense" value={form.driverExpense} onChange={updateField} />
+            <MoneyField label="Extra expense" name="extraExpense" value={form.extraExpense} onChange={updateField} />
+          </div>
+
+          <div className="trip-form-grid trip-status-grid">
+            <label>POD status<select name="podStatus" value={form.podStatus} onChange={updateField}>
+              <option value="pending">Pending</option><option value="delivered">Delivered</option>
+            </select></label>
+            <label>Trip status<select name="tripStatus" value={form.tripStatus} onChange={updateField}>
+              <option value="planned">Planned</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
+            </select></label>
+          </div>
+          {error && <div className="form-error">{error}</div>}
+          <footer className="trip-modal-actions">
+            <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
+            <button type="submit" className="primary-button" disabled={saveTrip.isPending || vehicles.isLoading || !hasVehicles || transporters.isLoading || transporters.isError || (!hasTransporters && !form.transporterName)}>
+              {saveTrip.isPending ? "Saving..." : editing ? "Save Changes" : "Save Trip"}
+            </button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function MoneyField({ label, name, value, onChange }) {
+  return <label>{label} (₹)<input type="number" min="0" step="0.01" name={name} value={value} onChange={onChange} required /></label>;
+}
+
+function decimalString(value) {
+  if (value == null) return "0.00";
+  if (typeof value === "object" && value.$numberDecimal) return value.$numberDecimal;
+  return String(value);
+}
+
+function moneyInCents(value) {
+  const text = String(decimalString(value) || "0");
+  const negative = text.startsWith("-");
+  const [units = "0", fraction = ""] = (negative ? text.slice(1) : text).split(".");
+  try {
+    const cents = BigInt(units || "0") * 100n + BigInt((fraction + "00").slice(0, 2));
+    return negative ? -cents : cents;
+  } catch {
+    return 0n;
+  }
+}
+
+function centsToMoney(cents) {
+  const isNegative = cents < 0n;
+  const absolute = isNegative ? -cents : cents;
+  const units = absolute / 100n;
+  const fraction = String(absolute % 100n).padStart(2, "0");
+  return `${isNegative ? "-" : ""}${units}.${fraction}`;
+}
+
+function formatRupees(value) {
+  const amount = decimalString(value);
+  const cents = moneyInCents(amount);
+  const negative = cents < 0n;
+  const absolute = negative ? -cents : cents;
+  const units = absolute / 100n;
+  const fraction = String(absolute % 100n).padStart(2, "0");
+  return `${negative ? "-₹" : "₹"}${units.toLocaleString("en-IN")}.${fraction}`;
+}
+
+function sumTripExpenses(trip) {
+  return centsToMoney(tripExpenseCents(trip));
+}
+
+function tripExpenseCents(trip) {
+  return moneyInCents(trip.dieselExpense) +
+    moneyInCents(trip.fastagRecharge) +
+    moneyInCents(trip.driverExpense) +
+    moneyInCents(trip.extraExpense);
+}
+
+function calculateTripProfitCents(trip) {
+  return moneyInCents(trip.totalFreight) - tripExpenseCents(trip);
+}
+
+function calculateTripBalanceCents(trip) {
+  return moneyInCents(trip.totalFreight) - moneyInCents(trip.advance);
+}
+
+function sumTripFinancials(trips) {
+  return trips.reduce((totals, trip) => {
+    if (trip.tripStatus === "cancelled") return totals;
+    const income = moneyInCents(trip.totalFreight);
+    const expenses = tripExpenseCents(trip);
+    return {
+      income: totals.income + income,
+      expenses: totals.expenses + expenses,
+      profit: totals.profit + income - expenses,
+      tripCount: totals.tripCount + 1
+    };
+  }, { income: 0n, expenses: 0n, profit: 0n, tripCount: 0 });
+}
+
+function getVehicleReportRows(trips) {
+  const rows = new Map();
+  trips.forEach((trip) => {
+    const vehicleId = typeof trip.vehicleId === "object" ? trip.vehicleId?._id : trip.vehicleId;
+    const key = vehicleId || "unavailable";
+    const row = rows.get(key) || {
+      key,
+      vehicle: trip.vehicleId?.registrationNumber || "Vehicle unavailable",
+      tripCount: 0,
+      income: 0n,
+      expenses: 0n,
+      profit: 0n
+    };
+    if (trip.tripStatus !== "cancelled") {
+      const income = moneyInCents(trip.totalFreight);
+      const expenses = tripExpenseCents(trip);
+      row.tripCount += 1;
+      row.income += income;
+      row.expenses += expenses;
+      row.profit += income - expenses;
+    }
+    rows.set(key, row);
+  });
+  return [...rows.values()]
+    .filter((row) => row.tripCount > 0)
+    .sort((first, second) => first.vehicle.localeCompare(second.vehicle));
+}
+
+async function fetchAllTrips() {
+  const allTrips = [];
+  let page = 1;
+  let batch;
+  do {
+    batch = await api(`/trips?limit=100&page=${page}`);
+    allTrips.push(...batch);
+    page += 1;
+  } while (batch.length === 100);
+  return allTrips;
+}
+
+function dateKey(value) {
+  const date = value instanceof Date ? value : new Date(value);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function normalizeTransporterName(value) {
+  return String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+function formatTransporterLabel(transporter) {
+  return `${transporter.transportName} — ${transporter.transporterName}`;
+}
+
+function getTripTransporterLabel(trip) {
+  if (trip.transporterId && typeof trip.transporterId === "object" && trip.transporterId.transportName) {
+    return formatTransporterLabel(trip.transporterId);
+  }
+  return trip.transporterName || "Transporter unavailable";
+}
+
+function getTripTransporterKey(trip) {
+  const transporterId = typeof trip.transporterId === "object"
+    ? trip.transporterId?._id
+    : trip.transporterId;
+  if (transporterId) return `id:${transporterId}`;
+  const name = normalizeTransporterName(trip.transporterName);
+  return name ? `name:${name}` : "";
+}
+
+function getTransporters(trips, savedTransporters = []) {
+  const byName = new Map(savedTransporters.map((transporter) => {
+    const key = `id:${transporter._id}`;
+    return [key, {
+      key,
+      name: formatTransporterLabel(transporter),
+      mobile: transporter.mobile || "",
+      tripCount: 0
+    }];
+  }));
+  trips.forEach((trip) => {
+    const name = getTripTransporterLabel(trip);
+    const key = getTripTransporterKey(trip);
+    if (!key) return;
+    const existing = byName.get(key) || {
+      key,
+      name,
+      mobile: trip.transporterId && typeof trip.transporterId === "object" ? trip.transporterId.mobile || "" : "",
+      tripCount: 0
+    };
+    existing.tripCount += 1;
+    byName.set(key, existing);
+  });
+  return [...byName.values()].sort((first, second) => first.name.localeCompare(second.name));
+}
+
+function normalizePodStatus(status) {
+  return status === "delivered" || status === "received" ? "delivered" : "pending";
+}
+
+function formatTripDate(value) {
+  return new Date(value).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
+}
+
+function podLabel(status) {
+  if (status === "delivered" || status === "received") return "Delivered";
+  if (status === "not_required") return "Not required";
+  return "Pending";
+}
+
+function DriversPage() {
+  const [search, setSearch] = useState("");
+  const [status, setStatus] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [editingDriver, setEditingDriver] = useState(null);
+  const drivers = useQuery({
+    queryKey: ["drivers", search, status],
+    queryFn: () => api(`/drivers?${new URLSearchParams({
+      ...(search ? { search } : {}),
+      ...(status ? { status } : {})
+    }).toString()}`)
+  });
+
+  function openForm(driver = null) {
+    setEditingDriver(driver);
+    setShowForm(true);
+  }
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">People</p><h1>Drivers</h1></div>
+        <button className="primary-button" onClick={() => openForm()}>+ Add driver</button>
+      </div>
+      <div className="directory-filter-row">
+        <label className="trip-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search driver name or contact number" /></label>
+        <label>Status<select value={status} onChange={(event) => setStatus(event.target.value)}>
+          <option value="">All drivers</option><option value="active">Active</option><option value="inactive">Inactive</option>
+        </select></label>
+        <span>{drivers.data?.length ?? 0} drivers</span>
+      </div>
+      {drivers.isLoading ? <div className="panel">Loading drivers...</div> : drivers.isError ? (
+        <section className="empty-panel"><h2>Drivers could not be loaded</h2><p>{drivers.error.message}</p><button className="secondary-button" onClick={() => drivers.refetch()}>Try again</button></section>
+      ) : drivers.data?.length ? (
+        <div className="table-panel">
+          <table>
+            <thead><tr><th>Driver</th><th>Contact</th><th>Address</th><th>Status</th><th>Documents</th><th>Action</th></tr></thead>
+            <tbody>{drivers.data.map((driver) => (
+              <tr key={driver._id}>
+                <td><strong>{driver.fullName}</strong></td>
+                <td>{driver.mobile}</td>
+                <td>{driver.address}</td>
+                <td><span className={`status ${driver.status}`}>{driver.status}</span></td>
+                <td>{driver.documentsUploaded || 0} uploaded</td>
+                <td><button className="icon-action" aria-label={`Edit ${driver.fullName}`} title="Edit driver and documents" onClick={() => openForm(driver)}><Pencil size={16} /></button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      ) : (
+        <section className="empty-panel"><UserRound size={36} /><h2>{search || status ? "No drivers match these filters" : "No drivers saved yet"}</h2><p>{search || status ? "Try another name, phone number or status." : "Add driver details and keep their identity and driving documents together."}</p>{!search && !status && <button className="primary-button" onClick={() => openForm()}>Add first driver</button>}</section>
+      )}
+      {showForm && <DriverFormModal driver={editingDriver} onClose={() => { setShowForm(false); setEditingDriver(null); }} />}
+    </div>
+  );
+}
+
+function DriverFormModal({ driver, onClose }) {
+  const isEditing = Boolean(driver?._id);
+  const details = useQuery({
+    queryKey: ["drivers", driver?._id],
+    queryFn: () => api(`/drivers/${driver._id}`),
+    enabled: isEditing
+  });
+
+  if (isEditing && details.isLoading) {
+    return <div className="modal-backdrop"><section className="trip-modal"><div className="panel">Loading driver details...</div></section></div>;
+  }
+  if (isEditing && details.isError) {
+    return <div className="modal-backdrop"><section className="trip-modal"><div className="form-error">{details.error.message}</div><button className="secondary-button" onClick={onClose}>Close</button></section></div>;
+  }
+  return <DriverFormFields key={driver?._id || "new-driver"} driver={details.data || null} onClose={onClose} />;
+}
+
+function DriverFormFields({ driver, onClose }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [documents, setDocuments] = useState(() => ({
+    panCardImage: driver?.panCardImage || "",
+    aadhaarCardImage: driver?.aadhaarCardImage || "",
+    drivingLicenseImage: driver?.drivingLicenseImage || ""
+  }));
+  const [error, setError] = useState("");
+  const saveDriver = useMutation({
+    mutationFn: (data) => api(driver ? `/drivers/${driver._id}` : "/drivers", {
+      method: driver ? "PATCH" : "POST",
+      body: JSON.stringify(data)
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["drivers"] });
+      toast.success(driver ? "Driver details updated." : "Driver added successfully.");
+      onClose();
+    },
+    onError: (saveError) => {
+      setError(saveError.message || "Could not save this driver.");
+      toast.error(saveError.message || "Could not save this driver.");
+    }
+  });
+
+  function updateDocument(name, value) {
+    setDocuments((current) => ({ ...current, [name]: value }));
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    setError("");
+    const form = new FormData(event.currentTarget);
+    saveDriver.mutate({
+      fullName: String(form.get("fullName")).trim(),
+      mobile: String(form.get("mobile")).trim(),
+      address: String(form.get("address")).trim(),
+      status: String(form.get("status")),
+      ...documents
+    });
+  }
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+      <section className="trip-modal driver-modal" role="dialog" aria-modal="true" aria-labelledby="driver-form-title">
+        <header className="trip-modal-header">
+          <div><p className="eyebrow">Driver record</p><h2 id="driver-form-title">{driver ? "Edit driver" : "Add driver"}</h2></div>
+          <button type="button" className="modal-close" aria-label="Close form" onClick={onClose}><X size={20} /></button>
+        </header>
+        <form className="driver-form" onSubmit={submit}>
+          <div className="driver-form-grid">
+            <label>Driver name<input name="fullName" defaultValue={driver?.fullName || ""} required minLength={2} maxLength={100} /></label>
+            <label>Contact number<input name="mobile" type="tel" defaultValue={driver?.mobile || ""} required minLength={10} maxLength={20} /></label>
+            <label className="driver-form-wide">Address<input name="address" defaultValue={driver?.address || ""} required maxLength={250} /></label>
+            <label>Status<select name="status" defaultValue={driver?.status || "active"}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+          </div>
+          <div className="driver-documents-heading"><h3>Identity & driving documents</h3><span>JPG, PNG or WebP · up to 512 KB each</span></div>
+          <div className="document-upload-grid">
+            <DriverDocumentUpload label="PAN card photo" value={documents.panCardImage} onChange={(value) => updateDocument("panCardImage", value)} onError={setError} />
+            <DriverDocumentUpload label="Aadhaar card photo" value={documents.aadhaarCardImage} onChange={(value) => updateDocument("aadhaarCardImage", value)} onError={setError} />
+            <DriverDocumentUpload label="Driving license photo" value={documents.drivingLicenseImage} onChange={(value) => updateDocument("drivingLicenseImage", value)} onError={setError} />
+          </div>
+          {error && <div className="form-error" role="alert">{error}</div>}
+          <footer className="trip-modal-actions">
+            <button type="button" className="secondary-button" onClick={onClose}>Cancel</button>
+            <button className="primary-button" disabled={saveDriver.isPending}>{saveDriver.isPending ? "Saving..." : driver ? "Update driver" : "Save driver"}</button>
+          </footer>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function DriverDocumentUpload({ label, value, onChange, onError }) {
+  async function selectFile(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    onError("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      onError("Choose a JPG, PNG or WebP document photo.");
+      input.value = "";
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      onError(`${label} must be 512 KB or smaller.`);
+      input.value = "";
+      return;
+    }
+    try {
+      const imageData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error(`Could not read the ${label.toLocaleLowerCase()}.`));
+        reader.readAsDataURL(file);
+      });
+      onChange(String(imageData));
+    } catch (fileError) {
+      onError(fileError.message);
+    }
+    input.value = "";
+  }
+
+  return (
+    <div className="document-upload">
+      <strong>{label}</strong>
+      {value ? <img src={value} alt={label} /> : <div className="document-empty">No photo uploaded</div>}
+      <div className="document-upload-actions">
+        <label className="secondary-button business-card-upload"><Camera size={15} />{value ? "Replace" : "Upload"}<input type="file" accept="image/jpeg,image/png,image/webp" aria-label={`${value ? "Replace" : "Upload"} ${label}`} onChange={selectFile} /></label>
+        {value && <button className="text-button" type="button" onClick={() => onChange("")}>Remove</button>}
+      </div>
+    </div>
+  );
+}
+
+function ReportsPage() {
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const tripsQuery = useQuery({
+    queryKey: ["trips", "all"],
+    queryFn: fetchAllTrips
+  });
+  const trips = (tripsQuery.data || []).filter((trip) => {
+    const tripDate = new Date(trip.tripDate).toISOString().slice(0, 10);
+    return (!dateFrom || tripDate >= dateFrom) && (!dateTo || tripDate <= dateTo);
+  });
+  const totals = sumTripFinancials(trips);
+  const vehicleRows = getVehicleReportRows(trips);
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Automatic summary</p><h1>Reports</h1></div>
+      </div>
+      <p className="financial-explainer">Reports are calculated from your saved trips and update automatically when trip details change.</p>
+      <div className="report-filter-row">
+        <label>From date<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+        <label>To date<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+      </div>
+      <div className="stat-grid financial-stat-grid">
+        <StatCard title="Active trips" value={String(totals.tripCount)} detail={`${trips.length} total, cancelled included`} />
+        <StatCard title="Freight income" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.income))} detail="Active trips only" />
+        <StatCard title="Trip expenses" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.expenses))} detail="Diesel, FASTag, driver and extra costs" />
+        <StatCard title={totals.profit < 0n ? "Net loss" : "Net profit"} value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.profit))} detail="Freight minus trip expenses" />
+      </div>
+      <section className="panel report-panel">
+        <div className="panel-heading"><div><p className="eyebrow">Fleet performance</p><h2>Vehicle-wise report</h2></div></div>
+        {tripsQuery.isLoading ? <div className="empty-list">Building report...</div> : tripsQuery.isError ? (
+          <div className="empty-list">Report data could not be loaded: {tripsQuery.error.message}</div>
+        ) : vehicleRows.length ? (
+          <div className="report-table-wrap">
+            <table>
+              <thead><tr><th>Vehicle</th><th>Trips</th><th>Freight income</th><th>Trip expenses</th><th>Profit / Loss</th></tr></thead>
+              <tbody>{vehicleRows.map((row) => (
+                <tr key={row.key}>
+                  <td><strong>{row.vehicle}</strong></td><td>{row.tripCount}</td>
+                  <td>{formatRupees(centsToMoney(row.income))}</td><td>{formatRupees(centsToMoney(row.expenses))}</td>
+                  <td className={row.profit < 0n ? "financial-loss" : "financial-profit"}>{formatRupees(centsToMoney(row.profit))}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : <div className="empty-list">No trips found for this date range.</div>}
+      </section>
+    </div>
+  );
+}
+
+function ProfileSettings({ session }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [profileImage, setProfileImage] = useState(session.user?.profileImage || "");
+  const [error, setError] = useState("");
+  const updateProfile = useMutation({
+    mutationFn: (profile) => api("/auth/profile", {
+      method: "PATCH",
+      body: JSON.stringify(profile)
+    }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["session"] });
+      setError("");
+      toast.success("Profile settings updated successfully.");
+    },
+    onError: (saveError) => {
+      setError(saveError.message || "Could not save your profile.");
+      toast.error(saveError.message || "Could not save your profile.");
+    }
+  });
+
+  async function selectProfileImage(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    setError("");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setError("Choose a JPG, PNG or WebP image.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 512 * 1024) {
+      setError("Your profile image must be 512 KB or smaller.");
+      event.target.value = "";
+      return;
+    }
+    try {
+      const imageData = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(new Error("Could not read the selected image."));
+        reader.readAsDataURL(file);
+      });
+      setProfileImage(String(imageData));
+    } catch (imageError) {
+      setError(imageError.message);
+    }
+    event.target.value = "";
+  }
+
+  function submit(event) {
+    event.preventDefault();
+    setError("");
+    const form = new FormData(event.currentTarget);
+    updateProfile.mutate({
+      name: String(form.get("name")).trim(),
+      email: String(form.get("email")).trim(),
+      mobile: String(form.get("mobile")).trim(),
+      profileImage,
+      businessName: String(form.get("businessName")).trim(),
+      ownerName: String(form.get("ownerName")).trim(),
+      address: String(form.get("address")).trim(),
+      city: String(form.get("city")).trim(),
+      state: String(form.get("state")).trim(),
+      pinCode: String(form.get("pinCode")).trim(),
+      gstin: String(form.get("gstin")).trim()
+    });
+  }
+
+  return (
+    <div className="page profile-page">
+      <form className="profile-settings" onSubmit={submit}>
+        <header className="profile-page-header">
+          <div>
+            <p className="eyebrow">ACCOUNT MANAGEMENT</p>
+            <h1>Profile settings</h1>
+            <p className="profile-page-subtitle">Keep your personal and transporter information up to date.</p>
+          </div>
+          <div className="profile-secure-note"><BadgeCheck size={18} /><span>Your profile is private</span></div>
+        </header>
+
+        <section className="profile-overview-card">
+          <div className="profile-photo">
+            {profileImage ? <img src={profileImage} alt="Profile preview" /> : <UserRound size={34} />}
+          </div>
+          <div className="profile-overview-info">
+            <span className="profile-overline">YOUR ACCOUNT</span>
+            <strong>{session.user?.name || "Your name"}</strong>
+            <span className="profile-overview-business"><Building2 size={15} />{session.business?.name || "Transport business"}</span>
+          </div>
+          <div className="profile-photo-actions">
+            <label className="secondary-button profile-upload">
+              <Camera size={16} /> Upload photo
+              <input type="file" accept="image/jpeg,image/png,image/webp" onChange={selectProfileImage} />
+            </label>
+            {profileImage && <button className="text-button" type="button" onClick={() => setProfileImage("")}>Remove photo</button>}
+            <span>JPG, PNG or WebP · up to 512 KB</span>
+          </div>
+        </section>
+
+        <div className="profile-content-grid">
+          <section className="profile-section">
+            <div className="profile-section-heading">
+              <div className="profile-section-icon personal"><UserRound size={18} /></div>
+              <div><h2>Personal details</h2><p>Your account contact information</p></div>
+            </div>
+            <div className="profile-fields">
+              <label>
+                <span className="profile-field-label">Full name</span>
+                <span className="profile-input-wrap"><UserRound size={17} /><input name="name" defaultValue={session.user?.name || ""} required maxLength={100} placeholder="Enter your full name" /></span>
+              </label>
+              <label>
+                <span className="profile-field-label">Email address</span>
+                <span className="profile-input-wrap"><Mail size={17} /><input name="email" type="email" defaultValue={session.user?.email || ""} required maxLength={254} placeholder="you@example.com" /></span>
+              </label>
+              <label>
+                <span className="profile-field-label">Phone number</span>
+                <span className="profile-input-wrap"><Phone size={17} /><input name="mobile" type="tel" defaultValue={session.user?.mobile || ""} required minLength={10} maxLength={20} placeholder="Enter phone number" /></span>
+              </label>
+            </div>
+          </section>
+
+          <section className="profile-section">
+            <div className="profile-section-heading">
+              <div className="profile-section-icon business"><Building2 size={18} /></div>
+              <div><h2>Transporter details</h2><p>Your business identity and address</p></div>
+            </div>
+            <div className="profile-fields">
+              <label>
+                <span className="profile-field-label">Transport name</span>
+                <span className="profile-input-wrap"><Building2 size={17} /><input name="businessName" defaultValue={session.business?.name || ""} required maxLength={120} placeholder="Enter transport name" /></span>
+              </label>
+              <label>
+                <span className="profile-field-label">Owner name</span>
+                <span className="profile-input-wrap"><UserRound size={17} /><input name="ownerName" defaultValue={session.business?.ownerName || ""} required maxLength={100} placeholder="Enter owner name" /></span>
+              </label>
+              <label className="profile-field-wide">
+                <span className="profile-field-label">Business address</span>
+                <span className="profile-input-wrap"><MapPin size={17} /><input name="address" defaultValue={session.business?.address || ""} maxLength={200} placeholder="Street address, area or landmark" /></span>
+              </label>
+              <label>
+                <span className="profile-field-label">City</span>
+                <span className="profile-input-wrap"><MapPin size={17} /><input name="city" defaultValue={session.business?.city || ""} maxLength={80} placeholder="City" /></span>
+              </label>
+              <label>
+                <span className="profile-field-label">State</span>
+                <span className="profile-input-wrap"><MapPin size={17} /><input name="state" defaultValue={session.business?.state || ""} maxLength={80} placeholder="State" /></span>
+              </label>
+              <label>
+                <span className="profile-field-label">PIN code</span>
+                <span className="profile-input-wrap"><Hash size={17} /><input name="pinCode" defaultValue={session.business?.pinCode || ""} maxLength={12} placeholder="Postal PIN code" /></span>
+              </label>
+              <label className="profile-field-wide">
+                <span className="profile-field-label">GSTIN <span className="profile-optional">Optional</span></span>
+                <span className="profile-input-wrap"><BadgeCheck size={17} /><input name="gstin" defaultValue={session.business?.gstin || ""} maxLength={20} placeholder="Enter GST identification number" /></span>
+              </label>
+            </div>
+          </section>
+        </div>
+        {error && <div className="form-error" role="alert">{error}</div>}
+        <footer className="profile-savebar">
+          <span>Your changes will appear in your sidebar and account profile.</span>
+          <button className="primary-button" disabled={updateProfile.isPending}>
+            {updateProfile.isPending ? "Saving changes..." : "Save changes"}
+          </button>
+        </footer>
+      </form>
+    </div>
+  );
+}
+
+function AuthScreen() {
+  const [mode, setMode] = useState("login");
+  const [error, setError] = useState("");
+  const queryClient = useQueryClient();
+  const toast = useToast();
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    const form = new FormData(event.currentTarget);
+    const action = mode;
+    const body = action === "login"
+      ? { email: form.get("email"), password: form.get("password") }
+      : {
+          name: form.get("name"), email: form.get("email"), mobile: form.get("mobile"),
+          password: form.get("password"), businessName: form.get("businessName"),
+          ownerName: form.get("ownerName"), city: form.get("city"), state: form.get("state")
+        };
+    try {
+      await api(`/auth/${action}`, { method: "POST", body: JSON.stringify(body) });
+      toast.success(action === "register"
+        ? "Your account has been created successfully."
+        : "You have logged in successfully.");
+      queryClient.invalidateQueries({ queryKey: ["session"] });
+    } catch (authError) {
+      const message = authError instanceof Error ? authError.message : "Authentication failed";
+      setError(message);
+      toast.error(message);
+    }
+  }
+
+  return (
+    <div className="auth-layout">
+      <section className="auth-brand">
+        <div className="brand-mark large"><Truck size={30} /></div>
+        <h1>Transport Hisab</h1>
+        <p>Simple business accounts for Indian motor owners.</p>
+      </section>
+      <section className="auth-card">
+        <h2>{mode === "login" ? "Welcome back" : "Create your business"}</h2>
+        <form onSubmit={submit}>
+          {mode === "register" && <>
+            <label>Your Name<input name="name" required /></label>
+            <label>Business Name<input name="businessName" required /></label>
+            <label>Owner Name<input name="ownerName" required /></label>
+            <div className="form-row"><label>Mobile<input name="mobile" required /></label><label>City<input name="city" /></label></div>
+            <label>State<input name="state" /></label>
+          </>}
+          <label>Email<input name="email" type="email" required /></label>
+          <label>Password<input name="password" type="password" required minLength={8} /></label>
+          {error && <div className="form-error">{error}</div>}
+          <button className="primary-button auth-submit" type="submit">{mode === "login" ? "Login" : "Create Account"}</button>
+        </form>
+        <button className="mode-switch" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>
+          {mode === "login" ? "New business? Create an account" : "Already registered? Login"}
+        </button>
+      </section>
+    </div>
+  );
+}
