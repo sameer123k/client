@@ -3,8 +3,8 @@ import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeftRight, BadgeCheck, BarChart3, Building2, BusFront, Camera, CheckCircle2,
-  CircleDollarSign, Hash, LayoutDashboard, LogOut, Mail, MapPin, Menu, Pencil,
-  Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet,
+  CircleDollarSign, Hash, LayoutDashboard, LifeBuoy, LogOut, Mail, MapPin, Menu,
+  MessageCircle, Pencil, Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet,
   X, XCircle
 } from "lucide-react";
 import { api } from "./services/api";
@@ -49,16 +49,29 @@ function useToast() {
   return context;
 }
 
-const nav = [
-  { label: "Dashboard", to: "/", icon: LayoutDashboard },
-  { label: "Vehicles", to: "/vehicles", icon: Truck },
-  { label: "Trips", to: "/trips", icon: BusFront },
-  { label: "Profit / Loss", to: "/income", icon: CircleDollarSign },
-  { label: "Balances", to: "/balances", icon: Wallet },
-  { label: "Drivers", to: "/drivers", icon: UserRound },
-  { label: "Transporters", to: "/parties", icon: Users },
-  { label: "Reports", to: "/reports", icon: BarChart3 },
-  { label: "Profile Settings", to: "/settings", icon: Settings }
+const navSections = [
+  {
+    title: "Overview",
+    items: [{ label: "Dashboard", to: "/", icon: LayoutDashboard }]
+  },
+  {
+    title: "Fleet & Trips",
+    items: [
+      { label: "Vehicles", to: "/vehicles", icon: Truck },
+      { label: "Trips", to: "/trips", icon: BusFront },
+      { label: "Drivers", to: "/drivers", icon: UserRound },
+      { label: "Transporters", to: "/parties", icon: Users }
+    ]
+  },
+  {
+    title: "Finance & Account",
+    items: [
+      { label: "Profit / Loss", to: "/income", icon: CircleDollarSign },
+      { label: "Balances", to: "/balances", icon: Wallet },
+      { label: "Reports", to: "/reports", icon: BarChart3 },
+      { label: "Profile Settings", to: "/settings", icon: Settings }
+    ]
+  }
 ];
 
 export default function App() {
@@ -79,7 +92,14 @@ function AppContent() {
   });
 
   if (sessionQuery.isLoading) {
-    return <div className="loading-screen">Loading Transport Hisab...</div>;
+    return (
+      <div className="loading-screen">
+        <div>
+          <span>Loading Transport Hisab...</span>
+          <small>Developed by Mr. Sameer Khan</small>
+        </div>
+      </div>
+    );
   }
 
   const session = sessionQuery.data;
@@ -90,29 +110,31 @@ function AppContent() {
       {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="brand">
-          <div className="brand-mark"><Truck size={21} /></div>
-          <div>
-            <strong>Transport Hisab</strong>
+          <div className="brand-mark">
+            {session.user?.profileImage
+              ? <img src={session.user.profileImage} alt="" />
+              : session.user?.name?.trim()
+                ? session.user.name.trim().slice(0, 1).toUpperCase()
+                : <Truck size={21} />}
+          </div>
+          <div className="brand-info">
+            <strong>{session.user?.name || "Administrator"}</strong>
             <span>{session.business?.name || "Transport business"}</span>
           </div>
           <button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
         </div>
-        <nav className="nav-list">
-          {nav.map((item) => (
-            <NavItem key={item.to} {...item} onNavigate={() => setSidebarOpen(false)} />
+        <nav className="nav-list" aria-label="Main navigation">
+          {navSections.map((section) => (
+            <section className="nav-section" key={section.title}>
+              <h2 className="nav-section-title">{section.title}</h2>
+              <div className="nav-section-links">
+                {section.items.map((item) => (
+                  <NavItem key={item.to} {...item} onNavigate={() => setSidebarOpen(false)} />
+                ))}
+              </div>
+            </section>
           ))}
         </nav>
-        <div className="sidebar-profile">
-          <div className="avatar">
-            {session.user?.profileImage
-              ? <img src={session.user.profileImage} alt="" />
-              : session.user?.name?.slice(0, 1).toUpperCase()}
-          </div>
-          <div>
-            <strong>{session.user?.name}</strong>
-            <span>{session.business?.name || "Transport business"}</span>
-          </div>
-        </div>
       </aside>
 
       <main className="main-area">
@@ -138,6 +160,52 @@ function AppContent() {
         </Routes>
       </main>
       {quickAddOpen && <TripFormModal onClose={() => setQuickAddOpen(false)} />}
+      <SupportWidget />
+    </div>
+  );
+}
+
+function SupportWidget() {
+  const [isOpen, setIsOpen] = useState(false);
+
+  return (
+    <div className="support-widget">
+      {isOpen && (
+        <section className="support-panel" id="support-panel" aria-label="Help and support">
+          <header className="support-panel-header">
+            <div>
+              <strong>Help &amp; Support</strong>
+              <span>We’re here to help with your business.</span>
+            </div>
+            <button type="button" className="support-close" aria-label="Close support options" onClick={() => setIsOpen(false)}>
+              <X size={17} />
+            </button>
+          </header>
+          <a
+            className="support-contact support-whatsapp"
+            href="https://wa.me/919416401768?text=Hello%2C%20I%20need%20help%20with%20Transport%20Hisab"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <MessageCircle size={19} />
+            <span><strong>Chat on WhatsApp</strong><small>Message us for assistance</small></span>
+          </a>
+          <a className="support-contact support-call" href="tel:+919416401768">
+            <Phone size={19} />
+            <span><strong>Call us</strong><small>+91 94164 01768</small></span>
+          </a>
+        </section>
+      )}
+      <button
+        type="button"
+        className="support-trigger"
+        aria-label={isOpen ? "Close help and support" : "Open help and support"}
+        aria-expanded={isOpen}
+        onClick={() => setIsOpen((open) => !open)}
+      >
+        {isOpen ? <X size={19} /> : <LifeBuoy size={19} />}
+        <span>{isOpen ? "Close" : "Help & Support"}</span>
+      </button>
     </div>
   );
 }
@@ -178,6 +246,8 @@ function LogoutButton() {
 }
 
 function Dashboard() {
+  const [selectedVehicleId, setSelectedVehicleId] = useState("");
+  const [expandedTransporterId, setExpandedTransporterId] = useState("");
   const vehicles = useQuery({
     queryKey: ["vehicles", "dashboard"],
     queryFn: () => api("/vehicles?limit=100")
@@ -187,32 +257,57 @@ function Dashboard() {
     queryFn: fetchAllTrips
   });
   const trips = tripsQuery.data || [];
+  const selectedVehicle = vehicles.data?.find((vehicle) => vehicle._id === selectedVehicleId);
+  const vehicleTrips = selectedVehicleId
+    ? trips.filter((trip) => {
+      const vehicleId = typeof trip.vehicleId === "object" ? trip.vehicleId?._id : trip.vehicleId;
+      return vehicleId === selectedVehicleId;
+    })
+    : trips;
   const activeCount = vehicles.data?.filter((vehicle) => vehicle.status === "active").length ?? 0;
-  const todayKey = dateKey(new Date());
-  const today = sumTripFinancials(trips.filter((trip) => dateKey(trip.tripDate) === todayKey));
   const currentMonth = new Date();
-  const month = sumTripFinancials(trips.filter((trip) => {
+  const month = sumTripFinancials(vehicleTrips.filter((trip) => {
     const date = new Date(trip.tripDate);
     return date.getFullYear() === currentMonth.getFullYear() && date.getMonth() === currentMonth.getMonth();
   }));
-
+  const activeVehicleTrips = vehicleTrips.filter((trip) => trip.tripStatus !== "cancelled");
   return (
     <div className="page">
       <div className="page-heading">
         <div><p className="eyebrow">Today</p><h1>Business Overview</h1></div>
         <Link className="primary-button" to="/trips">+ New Trip</Link>
       </div>
-      <div className="stat-grid">
-        <StatCard title="Total Vehicles" value={String(vehicles.data?.length ?? 0)} detail={`${activeCount} active`} />
+      <div className="dashboard-vehicle-filter">
+        <label htmlFor="dashboard-vehicle">Show dashboard for</label>
+        <select
+          id="dashboard-vehicle"
+          value={selectedVehicleId}
+          onChange={(event) => setSelectedVehicleId(event.target.value)}
+          disabled={vehicles.isLoading || vehicles.isError}
+        >
+          <option value="">All vehicles</option>
+          {vehicles.data?.map((vehicle) => (
+            <option value={vehicle._id} key={vehicle._id}>{vehicle.registrationNumber}</option>
+          ))}
+        </select>
+        {vehicles.isError && <span className="dashboard-vehicle-error">Vehicle list unavailable: {vehicles.error.message}</span>}
+      </div>
+      <div className="stat-grid dashboard-stat-grid">
         <StatCard
-          title="Today's Income"
-          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(today.income))}
-          detail={tripsQuery.isError ? "Trip data unavailable" : `${today.tripCount} trips`}
+          title={selectedVehicleId ? "Selected Vehicle" : "Total Vehicles"}
+          value={vehicles.isLoading ? "—" : selectedVehicleId ? selectedVehicle?.registrationNumber || "Vehicle unavailable" : String(vehicles.data?.length ?? 0)}
+          detail={selectedVehicleId
+            ? selectedVehicle ? `${selectedVehicle.vehicleType} · ${selectedVehicle.status}` : "Selected vehicle unavailable"
+            : `${activeCount} active`}
+          action={<Link className="dashboard-card-action" to="/vehicles">Add Vehicle</Link>}
         />
         <StatCard
-          title="Today's Expenses"
-          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(today.expenses))}
-          detail={tripsQuery.isError ? "Trip data unavailable" : "From today's trips"}
+          title="Total Trips"
+          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : String(vehicleTrips.length)}
+          detail={tripsQuery.isError
+            ? "Trip data unavailable"
+            : selectedVehicle ? `For ${selectedVehicle.registrationNumber}` : "Across all vehicles"}
+          action={<Link className="dashboard-card-action" to="/trips">View Trips</Link>}
         />
         <StatCard
           title="Monthly Profit / Loss"
@@ -220,53 +315,71 @@ function Dashboard() {
           detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus trip expenses"}
         />
       </div>
-      <div className="dashboard-grid">
-        <section className="panel">
-          <div className="panel-heading"><div><p className="eyebrow">Financial flow</p><h2>Income vs Expenses</h2></div></div>
-          {tripsQuery.isError ? <div className="empty-chart"><span>Financial data could not be loaded.</span></div> : (
-            <div className="financial-flow">
-              <div><span>Trip income</span><strong>{tripsQuery.isLoading ? "—" : formatRupees(centsToMoney(month.income))}</strong></div>
-              <div><span>Trip expenses</span><strong>{tripsQuery.isLoading ? "—" : formatRupees(centsToMoney(month.expenses))}</strong></div>
-              <div className={`financial-net ${month.profit < 0n ? "is-loss" : ""}`}>
-                <span>Net {month.profit < 0n ? "loss" : "profit"} this month</span>
-                <strong>{tripsQuery.isLoading ? "—" : formatRupees(centsToMoney(month.profit))}</strong>
-              </div>
-            </div>
-          )}
-        </section>
-        <section className="panel">
-          <div className="panel-heading"><div><p className="eyebrow">Attention</p><h2>Reminders</h2></div></div>
-          <div className="empty-list">No upcoming document expirations</div>
-        </section>
-      </div>
       <section className="panel">
-        <div className="panel-heading"><div><p className="eyebrow">Latest activity</p><h2>Recent Trips</h2></div></div>
+        <div className="panel-heading">
+          <div><p className="eyebrow">Latest activity</p><h2>{selectedVehicle ? `Recent Trips · ${selectedVehicle.registrationNumber}` : "Recent Trips"}</h2></div>
+          <Link className="dashboard-section-link" to="/trips">View all trips</Link>
+        </div>
         {tripsQuery.isLoading ? <div className="empty-list">Loading recent trips...</div> : tripsQuery.isError ? (
           <div className="empty-list">Recent trips could not be loaded.</div>
-        ) : trips.length ? (
+        ) : activeVehicleTrips.length ? (
           <div className="dashboard-recent-table">
-            <table>
-              <thead><tr><th>Trip / Date</th><th>Vehicle</th><th>Route</th><th>Transporter</th><th>Profit / Loss</th></tr></thead>
-              <tbody>{trips.slice(0, 5).map((trip) => {
+            <table className="trips-table">
+            <thead><tr><th>Trip date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Freight / Bal.</th><th>Profit/Loss</th><th>POD</th></tr></thead>
+            <tbody>{activeVehicleTrips.slice(0, 5).map((trip) => {
+                const transporterLabel = getTripTransporterLabel(trip);
+                const expanded = expandedTransporterId === trip._id;
+                const transporterWords = transporterLabel.split(/\s+/);
+                const firstWord = transporterWords[0];
+                const hasMoreTransporterWords = transporterWords.length > 1 && transporterLabel !== "Transporter unavailable";
                 const profit = calculateTripProfitCents(trip);
                 return <tr key={trip._id}>
-                  <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                  <td>{formatTripDate(trip.tripDate)}</td>
+                  <td><span className="trip-route"><span>{trip.sourceLocation}</span><ArrowLeftRight size={14} /><span>{trip.destinationLocation}</span></span></td>
+                  <td>
+                    <div className="trip-transporter-cell">
+                      <span className="trip-transporter-name">{expanded ? transporterLabel : firstWord}</span>
+                      {hasMoreTransporterWords && (
+                        <button
+                          type="button"
+                          className="transporter-view-button"
+                          aria-expanded={expanded}
+                          onClick={() => setExpandedTransporterId((current) => current === trip._id ? "" : trip._id)}
+                        >{expanded ? "Hide" : "View"}</button>
+                      )}
+                    </div>
+                  </td>
                   <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
-                  <td>{trip.sourceLocation}<ArrowLeftRight size={13} className="route-arrow" />{trip.destinationLocation}</td>
-                  <td>{getTripTransporterLabel(trip)}</td>
-                  <td className={profit < 0n ? "financial-loss" : "financial-profit"}>{trip.tripStatus === "cancelled" ? "—" : formatRupees(centsToMoney(profit))}</td>
+                  <td><strong>{formatRupees(trip.totalFreight)}</strong><small>Bal. {formatRupees(trip.balanceFreight)}</small></td>
+                  <td className={trip.tripStatus === "completed" ? profit < 0n ? "financial-loss" : "financial-profit" : "balance-due"}>
+                    {trip.tripStatus === "completed"
+                      ? formatRupees(centsToMoney(profit))
+                      : formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}
+                  </td>
+                  <td><span className={`status pod-${trip.podStatus}`}>{podLabel(trip.podStatus)}</span></td>
                 </tr>;
               })}</tbody>
             </table>
           </div>
-        ) : <div className="empty-list">No trips recorded yet. <Link to="/trips">Create your first trip</Link></div>}
+      ) : <div className="empty-list">
+        {selectedVehicleId
+          ? vehicleTrips.length ? "No active trips for this vehicle." : "No trips for this vehicle yet."
+          : vehicleTrips.length ? "No active trips yet." : <>No trips recorded yet. <Link to="/trips">Create your first trip</Link></>}
+      </div>}
       </section>
     </div>
   );
 }
 
-function StatCard({ title, value, detail }) {
-  return <article className="stat-card"><span>{title}</span><strong>{value}</strong><small>{detail}</small></article>;
+function StatCard({ title, value, detail, action }) {
+  return (
+    <article className="stat-card">
+      <span>{title}</span>
+      <strong>{value}</strong>
+      <small>{detail}</small>
+      {action}
+    </article>
+  );
 }
 
 function VehiclesPage() {
@@ -570,6 +683,7 @@ function TripsPage() {
   const [vehicleFilter, setVehicleFilter] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [expandedTransporterId, setExpandedTransporterId] = useState("");
   const [editingTrip, setEditingTrip] = useState(null);
   const trips = useQuery({
     queryKey: ["trips", "all"],
@@ -595,8 +709,9 @@ function TripsPage() {
   }
 
   const allTrips = trips.data || [];
+  const activeTrips = allTrips.filter((trip) => trip.tripStatus !== "cancelled");
   const searchTerm = search.trim().toLocaleLowerCase();
-  const filteredTrips = allTrips.filter((trip) => {
+  const filteredTrips = activeTrips.filter((trip) => {
     const tripDate = new Date(trip.tripDate).toISOString().slice(0, 10);
     const vehicleId = typeof trip.vehicleId === "object" ? trip.vehicleId?._id : trip.vehicleId;
     const searchable = [
@@ -608,12 +723,18 @@ function TripsPage() {
       trip.vehicleId?.registrationNumber
     ].filter(Boolean).join(" ").toLocaleLowerCase();
     return (!searchTerm || searchable.includes(searchTerm)) &&
-      (!statusFilter || trip.tripStatus === statusFilter) &&
+      (!statusFilter || (
+        statusFilter === "process"
+          ? trip.tripStatus === "planned" || trip.tripStatus === "in_progress"
+          : trip.tripStatus === statusFilter
+      )) &&
       (!vehicleFilter || vehicleId === vehicleFilter) &&
       (!dateFrom || tripDate >= dateFrom) &&
       (!dateTo || tripDate <= dateTo);
   });
   const totals = sumTripFinancials(filteredTrips);
+  const processTripCount = filteredTrips.filter((trip) => trip.tripStatus !== "completed").length;
+  const completedTripCount = filteredTrips.filter((trip) => trip.tripStatus === "completed").length;
 
   return (
     <div className="page">
@@ -623,11 +744,15 @@ function TripsPage() {
       </div>
       <div className="trip-toolbar">
         <label className="trip-search"><Search size={17} /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search trip, vehicle, transporter or route" /></label>
-        <span>{filteredTrips.length} of {allTrips.length} trips</span>
+        <div className="trip-status-counts">
+          <span>{filteredTrips.length} of {activeTrips.length} trips</span>
+          <span><strong>{processTripCount}</strong> Process</span>
+          <span><strong>{completedTripCount}</strong> Completed</span>
+        </div>
       </div>
       <div className="trip-filters">
         <label>Status<select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-          <option value="">All statuses</option><option value="planned">Planned</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
+          <option value="">All statuses</option><option value="process">Process</option><option value="completed">Completed</option>
         </select></label>
         <label>Vehicle<select value={vehicleFilter} onChange={(event) => setVehicleFilter(event.target.value)}>
           <option value="">All vehicles</option>
@@ -637,10 +762,9 @@ function TripsPage() {
         <label>To date<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
       </div>
       {!trips.isLoading && !trips.isError && (
-        <div className="stat-grid financial-stat-grid">
-          <StatCard title="Trips shown" value={String(totals.tripCount)} detail="Cancelled trips excluded from financial totals" />
-          <StatCard title="Trip expenses" value={formatRupees(centsToMoney(totals.expenses))} detail="For selected trips" />
-          <StatCard title={totals.profit < 0n ? "Net loss" : "Net profit"} value={formatRupees(centsToMoney(totals.profit))} detail="Freight minus recorded expenses" />
+        <div className="stat-grid financial-stat-grid trip-summary-grid">
+          <StatCard title="Trips shown" value={String(filteredTrips.length)} detail="Matching current filters" />
+          <StatCard title={totals.profit < 0n ? "Net loss" : "Net profit"} value={formatRupees(centsToMoney(totals.profit))} detail="For trips matching current filters" />
         </div>
       )}
       {trips.isLoading ? <div className="panel">Loading trips...</div> : trips.isError ? (
@@ -648,29 +772,52 @@ function TripsPage() {
       ) : filteredTrips.length ? (
         <div className="table-panel">
           <table className="trips-table">
-            <thead><tr><th>Trip / Date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Freight / Balance</th><th>Trip expenses</th><th>Profit / Loss</th><th>POD</th><th>Actions</th></tr></thead>
-            <tbody>{filteredTrips.map((trip) => (
-              <tr key={trip._id}>
-                <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
-                <td>{trip.sourceLocation}<ArrowLeftRight size={13} className="route-arrow" />{trip.destinationLocation}</td>
-                <td>{getTripTransporterLabel(trip)}</td>
-                <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
-                <td><strong>{formatRupees(trip.totalFreight)}</strong><small>Balance {formatRupees(trip.balanceFreight)}</small></td>
-                <td>{formatRupees(sumTripExpenses(trip))}</td>
-                <td className={calculateTripProfitCents(trip) < 0n ? "financial-loss" : "financial-profit"}>
-                  {trip.tripStatus === "cancelled" ? "—" : formatRupees(centsToMoney(calculateTripProfitCents(trip)))}
-                </td>
-                <td><span className={`status pod-${trip.podStatus}`}>{podLabel(trip.podStatus)}</span></td>
-                <td><div className="trip-actions">
-                  <button className="icon-action" aria-label={`Edit ${trip.tripNumber}`} title="Edit trip" onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
-                  <button className="icon-action delete" aria-label={`Delete ${trip.tripNumber}`} title="Delete trip" disabled={deleteTrip.isPending} onClick={() => removeTrip(trip)}><Trash2 size={16} /></button>
-                </div></td>
-              </tr>
-            ))}</tbody>
+            <thead><tr><th>Trip date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Freight / Bal.</th><th>Profit/Loss</th><th>POD</th><th>Actions</th></tr></thead>
+            <tbody>{filteredTrips.map((trip) => {
+              const transporterLabel = getTripTransporterLabel(trip);
+              const expanded = expandedTransporterId === trip._id;
+              const transporterWords = transporterLabel.split(/\s+/);
+              const firstWord = transporterWords[0];
+              const hasMoreTransporterWords = transporterWords.length > 1 && transporterLabel !== "Transporter unavailable";
+              return (
+                <tr key={trip._id}>
+                  <td>{formatTripDate(trip.tripDate)}</td>
+                  <td><span className="trip-route"><span>{trip.sourceLocation}</span><ArrowLeftRight size={14} /><span>{trip.destinationLocation}</span></span></td>
+                  <td>
+                    <div className="trip-transporter-cell">
+                      <span className="trip-transporter-name">{expanded ? transporterLabel : firstWord}</span>
+                      {hasMoreTransporterWords && (
+                        <button
+                          type="button"
+                          className="transporter-view-button"
+                          aria-expanded={expanded}
+                          onClick={() => setExpandedTransporterId((current) => current === trip._id ? "" : trip._id)}
+                        >{expanded ? "Hide" : "View"}</button>
+                      )}
+                    </div>
+                  </td>
+                  <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                  <td><strong>{formatRupees(trip.totalFreight)}</strong><small>Bal. {formatRupees(trip.balanceFreight)}</small></td>
+                  <td className={trip.tripStatus === "completed"
+                    ? calculateTripProfitCents(trip) < 0n ? "financial-loss" : "financial-profit"
+                    : "balance-due"
+                  }>
+                    {trip.tripStatus === "completed"
+                      ? formatRupees(centsToMoney(calculateTripProfitCents(trip)))
+                      : formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}
+                  </td>
+                  <td><span className={`status pod-${trip.podStatus}`}>{podLabel(trip.podStatus)}</span></td>
+                  <td><div className="trip-actions">
+                    <button className="icon-action" aria-label={`Edit ${trip.tripNumber}`} title="Edit trip" onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
+                    <button className="icon-action delete" aria-label={`Delete ${trip.tripNumber}`} title="Delete trip" disabled={deleteTrip.isPending} onClick={() => removeTrip(trip)}><Trash2 size={16} /></button>
+                  </div></td>
+                </tr>
+              );
+            })}</tbody>
           </table>
         </div>
       ) : (
-        <section className="empty-panel"><Truck size={36} /><h2>{allTrips.length ? "No trips match these filters" : "No trips yet"}</h2><p>{allTrips.length ? "Try changing the search or filters." : "Add your first trip using Quick Add or the button below."}</p>{!allTrips.length && <button className="primary-button" onClick={() => setEditingTrip({})}>Add Trip</button>}</section>
+        <section className="empty-panel"><Truck size={36} /><h2>{activeTrips.length ? "No trips match these filters" : allTrips.length ? "No active trips" : "No trips yet"}</h2><p>{activeTrips.length ? "Try changing the search or filters." : allTrips.length ? "Cancelled trips are hidden from this list." : "Add your first trip using Quick Add or the button below."}</p>{!allTrips.length && <button className="primary-button" onClick={() => setEditingTrip({})}>Add Trip</button>}</section>
       )}
       {editingTrip && <TripFormModal trip={editingTrip._id ? editingTrip : null} onClose={() => setEditingTrip(null)} />}
     </div>
@@ -767,7 +914,7 @@ function BalancesPage() {
           <option value="">{tripsQuery.isLoading || transportersQuery.isLoading ? "Loading transporters..." : "Choose a transporter"}</option>
           {transporters.map((transporter) => (
             <option value={transporter.key} key={transporter.key}>
-              {transporter.name} · {transporter.mobile || "No contact number"} · {transporter.tripCount} {transporter.tripCount === 1 ? "trip" : "trips"}
+            {transporter.name} · {transporter.tripCount} {transporter.tripCount === 1 ? "trip" : "trips"}
             </option>
           ))}
         </select>
