@@ -12,11 +12,13 @@ async function readResponse(response) {
   try {
     return JSON.parse(raw);
   } catch {
-    throw new Error(
-      response.status === 502 || response.status === 503
-        ? "The server is unavailable. Please try again."
-        : "The server returned an invalid response."
-    );
+    if (response.status === 502 || response.status === 503) {
+      throw new Error("The server is unavailable. Please try again.");
+    }
+    if (response.status === 404) {
+      throw new Error("The API endpoint was not found. Check that the latest API deployment is active.");
+    }
+    throw new Error(`The server returned a non-JSON response (HTTP ${response.status}). Check the API deployment.`);
   }
 }
 

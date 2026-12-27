@@ -1,8 +1,8 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BadgeCheck, BarChart3, Building2, BusFront, Camera, CheckCircle2,
+  BadgeCheck, Building2, BusFront, Calculator, Camera, CheckCircle2, GitCompareArrows,
   CircleDollarSign, Eye, Hash, LayoutDashboard, LifeBuoy, LogOut, Mail, MapPin, Menu,
   MessageCircle, Pencil, Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet,
   X, XCircle
@@ -59,6 +59,7 @@ const navSections = [
     items: [
       { label: "Vehicles", to: "/vehicles", icon: Truck },
       { label: "Trips", to: "/trips", icon: BusFront },
+      { label: "Vehicle Comparison", to: "/vehicle-comparison", icon: GitCompareArrows },
       { label: "Drivers", to: "/drivers", icon: UserRound },
       { label: "Transporters", to: "/parties", icon: Users }
     ]
@@ -66,9 +67,9 @@ const navSections = [
   {
     title: "Finance & Account",
     items: [
+      { label: "Trip Calculator", to: "/trip-calculator", icon: Calculator },
       { label: "Profit / Loss", to: "/income", icon: CircleDollarSign },
       { label: "Balances", to: "/balances", icon: Wallet },
-      { label: "Reports", to: "/reports", icon: BarChart3 },
       { label: "Profile Settings", to: "/settings", icon: Settings }
     ]
   }
@@ -85,11 +86,42 @@ export default function App() {
 function AppContent() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const sessionQuery = useQuery({
     queryKey: ["session"],
     queryFn: () => api("/auth/me").catch(() => null),
     retry: false
   });
+
+  useEffect(() => {
+    if (sessionQuery.isLoading || !sessionQuery.data) return undefined;
+    let timer;
+    const expireSession = async () => {
+      try {
+        await api("/auth/logout", { method: "POST" });
+        toastRef.current.success("You were logged out after 30 minutes of inactivity.");
+      } catch (error) {
+        toastRef.current.error(error.message || "Your session expired.");
+      } finally {
+        queryClient.clear();
+        queryClient.setQueryData(["session"], null);
+      }
+    };
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(expireSession, 30 * 60 * 1000);
+    };
+    const activityEvents = ["mousemove", "click", "keydown", "touchstart", "scroll"];
+    activityEvents.forEach((eventName) => window.addEventListener(eventName, resetTimer, { passive: true }));
+    resetTimer();
+    return () => {
+      window.clearTimeout(timer);
+      activityEvents.forEach((eventName) => window.removeEventListener(eventName, resetTimer));
+    };
+  }, [sessionQuery.isLoading, Boolean(sessionQuery.data), queryClient]);
 
   if (sessionQuery.isLoading) {
     return (
@@ -150,11 +182,12 @@ function AppContent() {
           <Route path="/" element={<Dashboard />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
           <Route path="/trips" element={<TripsPage />} />
+          <Route path="/vehicle-comparison" element={<VehicleComparisonPage />} />
+          <Route path="/trip-calculator" element={<TripCalculatorPage />} />
           <Route path="/income" element={<ProfitLossPage />} />
           <Route path="/balances" element={<BalancesPage />} />
           <Route path="/drivers" element={<DriversPage />} />
           <Route path="/parties" element={<TransportersPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
           <Route path="/settings" element={<ProfileSettings session={session} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -226,8 +259,9 @@ function LogoutButton() {
   const mutation = useMutation({
     mutationFn: () => api("/auth/logout", { method: "POST" }),
     onSuccess: () => {
+      queryClient.clear();
+      queryClient.setQueryData(["session"], null);
       toast.success("You have logged out successfully.");
-      queryClient.invalidateQueries({ queryKey: ["session"] });
     },
     onError: (error) => toast.error(error.message || "Logout failed. Please try again.")
   });
@@ -350,7 +384,7 @@ function Dashboard() {
                     </div>
                   </td>
                   <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
-                  <td><strong>{formatRupees(centsToMoney(tripFreightCents(trip)))}</strong><small>Bal. {formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</small></td>
+                  <td><strong>{formatRupees(centsToMoney(tripFreightCents(trip)))}</strong><small>Remaining balance {formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</small></td>
                   <td className={trip.tripStatus === "completed" ? profit < 0n ? "financial-loss" : "financial-profit" : "balance-due"}>
                     {trip.tripStatus === "completed"
                       ? formatRupees(centsToMoney(profit))
@@ -771,13 +805,17 @@ function TripsPage() {
       ) : filteredTrips.length ? (
         <div className="table-panel">
           <table className="trips-table">
-            <thead><tr><th>Trip date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Freight / Bal.</th><th>Profit/Loss</th><th>POD</th><th>Actions</th></tr></thead>
+            <thead><tr><th>Trip date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Total freight</th><th>My total freight</th><th>Total expenses</th><th>Net profit / loss</th><th>Advance received</th><th>Remaining balance</th><th>POD</th><th>Actions</th></tr></thead>
             <tbody>{filteredTrips.map((trip) => {
               const transporterLabel = getTripTransporterLabel(trip);
               const expanded = expandedTransporterId === trip._id;
               const transporterWords = transporterLabel.split(/\s+/);
               const firstWord = transporterWords[0];
               const hasMoreTransporterWords = transporterWords.length > 1 && transporterLabel !== "Transporter unavailable";
+              const freight = tripFreightCents(trip);
+              const myFreight = freight - tripCommissionCents(trip);
+              const expenses = tripOperatingExpenseCents(trip);
+              const profit = myFreight - expenses;
               return (
                 <tr key={trip._id}>
                   <td>{formatTripDate(trip.tripDate)}</td>
@@ -796,19 +834,16 @@ function TripsPage() {
                     </div>
                   </td>
                   <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
-                  <td><strong>{formatRupees(centsToMoney(tripFreightCents(trip)))}</strong><small>Bal. {formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</small></td>
-                  <td className={trip.tripStatus === "completed"
-                    ? calculateTripProfitCents(trip) < 0n ? "financial-loss" : "financial-profit"
-                    : "balance-due"
-                  }>
-                    {trip.tripStatus === "completed"
-                      ? formatRupees(centsToMoney(calculateTripProfitCents(trip)))
-                      : formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}
-                  </td>
+                  <td>{formatRupees(centsToMoney(freight))}</td>
+                  <td>{formatRupees(centsToMoney(myFreight))}</td>
+                  <td>{formatRupees(centsToMoney(expenses))}</td>
+                  <td className={profit < 0n ? "financial-loss" : "financial-profit"}>{formatRupees(centsToMoney(profit))}</td>
+                  <td>{formatRupees(centsToMoney(tripAdvanceCents(trip)))}</td>
+                  <td className="balance-due">{formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td>
                   <td><span className={`status pod-${trip.podStatus}`}>{podLabel(trip.podStatus)}</span></td>
                   <td><div className="trip-actions">
-                    <button className="icon-action" aria-label={`Edit ${trip.tripNumber}`} title="Edit trip" onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
-                    <button className="icon-action delete" aria-label={`Delete ${trip.tripNumber}`} title="Delete trip" disabled={deleteTrip.isPending} onClick={() => removeTrip(trip)}><Trash2 size={16} /></button>
+                    <button className="icon-action" aria-label={`Edit ${trip.tripNumber}`} title={trip.balanceStatus === "cleared" ? "Cleared balances cannot be edited" : "Edit trip"} disabled={trip.balanceStatus === "cleared"} onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
+                    <button className="icon-action delete" aria-label={`Delete ${trip.tripNumber}`} title="Delete trip" disabled={deleteTrip.isPending || trip.balanceStatus === "cleared"} onClick={() => removeTrip(trip)}><Trash2 size={16} /></button>
                   </div></td>
                 </tr>
               );
@@ -819,6 +854,170 @@ function TripsPage() {
         <section className="empty-panel"><Truck size={36} /><h2>{activeTrips.length ? "No trips match these filters" : allTrips.length ? "No active trips" : "No trips yet"}</h2><p>{activeTrips.length ? "Try changing the search or filters." : allTrips.length ? "Cancelled trips are hidden from this list." : "Add your first trip using Quick Add or the button below."}</p>{!allTrips.length && <button className="primary-button" onClick={() => setEditingTrip({})}>Add Trip</button>}</section>
       )}
       {editingTrip && <TripFormModal trip={editingTrip._id ? editingTrip : null} onClose={() => setEditingTrip(null)} />}
+    </div>
+  );
+}
+
+function VehicleComparisonPage() {
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState(null);
+  const [driverFilter, setDriverFilter] = useState("");
+  const [routeFilter, setRouteFilter] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const tripsQuery = useQuery({ queryKey: ["trips", "all"], queryFn: fetchAllTrips });
+  const vehiclesQuery = useQuery({
+    queryKey: ["vehicles", "comparison"],
+    queryFn: () => api("/vehicles?limit=100")
+  });
+  const trips = (tripsQuery.data || []).filter((trip) => trip.tripStatus !== "cancelled");
+  const driverOptions = [...new Map(trips
+    .filter((trip) => getTripDriverId(trip) && trip.driverId?.fullName)
+    .map((trip) => [getTripDriverId(trip), trip.driverId.fullName]))
+    .entries()]
+    .map(([id, name]) => ({ id, name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const vehicleIds = selectedVehicleIds
+    ? new Set(selectedVehicleIds)
+    : new Set((vehiclesQuery.data || []).map((vehicle) => vehicle._id));
+  const vehiclesByRoute = new Map();
+  trips.forEach((trip) => {
+    const route = getTripRouteKey(trip);
+    const vehicleId = getTripVehicleId(trip);
+    if (!route || !vehicleId) return;
+    const ids = vehiclesByRoute.get(route) || new Set();
+    ids.add(vehicleId);
+    vehiclesByRoute.set(route, ids);
+  });
+  const routeOptions = [...new Map(trips.map((trip) => [
+    getTripRouteKey(trip),
+    { key: getTripRouteKey(trip), label: formatTripRoute(trip) }
+  ])).values()]
+    .filter((route) => route.key && (vehiclesByRoute.get(route.key)?.size || 0) > 1)
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const filteredTrips = trips.filter((trip) => {
+    const vehicleId = getTripVehicleId(trip);
+    const driverId = getTripDriverId(trip);
+    const tripDate = new Date(trip.tripDate).toISOString().slice(0, 10);
+    return vehicleIds.has(vehicleId) &&
+      (!driverFilter || (driverFilter === "unassigned" ? !driverId : driverId === driverFilter)) &&
+      (!routeFilter || getTripRouteKey(trip) === routeFilter) &&
+      (!dateFrom || tripDate >= dateFrom) &&
+      (!dateTo || tripDate <= dateTo);
+  });
+  const routeVehicleCounts = new Map();
+  filteredTrips.forEach((trip) => {
+    const key = getTripRouteKey(trip);
+    const vehicleId = getTripVehicleId(trip);
+    if (!key || !vehicleId) return;
+    const count = routeVehicleCounts.get(key) || new Set();
+    count.add(vehicleId);
+    routeVehicleCounts.set(key, count);
+  });
+  const comparisonTrips = filteredTrips.filter((trip) => (routeVehicleCounts.get(getTripRouteKey(trip))?.size || 0) > 1);
+  const compareFields = [
+    ["Freight", (trip) => tripFreightCents(trip)],
+    ["Diesel", (trip) => tripCategoryCents(trip, "dieselExpense")],
+    ["FASTag", (trip) => tripCategoryCents(trip, "fastagRecharge")],
+    ["Advance", (trip) => tripAdvanceCents(trip)],
+    ["Extra expenses", (trip) => tripCategoryCents(trip, "extraExpense")],
+    ["Driver expenses", (trip) => tripCategoryCents(trip, "driverExpense")],
+    ["Transporter commission", (trip) => tripCategoryCents(trip, "transporterCommission")],
+    ["Total expenses", (trip) => tripExpenseCents(trip)],
+    ["Remaining transporter balance", (trip) => calculateTripBalanceCents(trip)]
+  ];
+  const expenseFields = new Set(["Diesel", "FASTag", "Extra expenses", "Driver expenses", "Transporter commission", "Total expenses"]);
+  const routeVehicleAmounts = new Map();
+  comparisonTrips.forEach((trip) => {
+    const route = getTripRouteKey(trip);
+    const vehicleId = getTripVehicleId(trip);
+    const vehiclesOnRoute = routeVehicleAmounts.get(route) || new Map();
+    const vehicleTotals = vehiclesOnRoute.get(vehicleId) || { tripCount: 0, amounts: {} };
+    vehicleTotals.tripCount += 1;
+    compareFields.forEach(([label, amount]) => {
+      vehicleTotals.amounts[label] = (vehicleTotals.amounts[label] || 0n) + amount(trip);
+    });
+    vehiclesOnRoute.set(vehicleId, vehicleTotals);
+    routeVehicleAmounts.set(route, vehiclesOnRoute);
+  });
+  function getOtherVehicleMinimum(trip, label) {
+    const currentVehicleId = getTripVehicleId(trip);
+    const otherVehicleTotals = [...(routeVehicleAmounts.get(getTripRouteKey(trip)) || new Map())]
+      .filter(([vehicleId]) => vehicleId !== currentVehicleId)
+      .map(([, totals]) => totals.amounts[label] / BigInt(totals.tripCount));
+    return otherVehicleTotals.length ? otherVehicleTotals.reduce((minimum, amount) => amount < minimum ? amount : minimum) : null;
+  }
+  const loading = tripsQuery.isLoading || vehiclesQuery.isLoading;
+  const failure = tripsQuery.error || vehiclesQuery.error;
+
+  return (
+    <div className="page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Fleet performance</p><h1>Vehicle Comparison</h1></div>
+      </div>
+      <p className="financial-explainer">Compare saved trips for vehicles on the same route. Higher expense values are highlighted within each route.</p>
+      <section className="comparison-filters">
+        <div className="comparison-vehicle-picker">
+          <strong>Vehicles</strong>
+          <div className="comparison-vehicle-list">
+            {(vehiclesQuery.data || []).map((vehicle) => (
+              <label key={vehicle._id}>
+                <input
+                  type="checkbox"
+                  checked={selectedVehicleIds === null || selectedVehicleIds.includes(vehicle._id)}
+                  onChange={(event) => setSelectedVehicleIds((current) => {
+                    if (current === null) {
+                      return event.target.checked
+                        ? null
+                        : (vehiclesQuery.data || []).filter((item) => item._id !== vehicle._id).map((item) => item._id);
+                    }
+                    return event.target.checked
+                      ? [...current, vehicle._id]
+                      : current.filter((id) => id !== vehicle._id);
+                  })}
+                />
+                {vehicle.registrationNumber}
+              </label>
+            ))}
+          </div>
+          <button type="button" className="text-button" onClick={() => setSelectedVehicleIds(null)}>Select all vehicles</button>
+        </div>
+        <label>Driver<select value={driverFilter} onChange={(event) => setDriverFilter(event.target.value)}>
+          <option value="">All drivers</option><option value="unassigned">Unassigned</option>
+          {driverOptions.map((driver) => <option value={driver.id} key={driver.id}>{driver.name}</option>)}
+        </select></label>
+        <label>Route<select value={routeFilter} onChange={(event) => setRouteFilter(event.target.value)}>
+          <option value="">Routes with comparable vehicles</option>
+          {routeOptions.map((route) => <option value={route.key} key={route.key}>{route.label}</option>)}
+        </select></label>
+        <label>From date<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
+        <label>To date<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+      </section>
+      {loading ? <div className="panel">Loading trip comparisons...</div> : failure ? (
+        <section className="empty-panel"><h2>Comparison data could not be loaded</h2><p>{failure.message}</p><button className="secondary-button" onClick={() => { tripsQuery.refetch(); vehiclesQuery.refetch(); }}>Try again</button></section>
+      ) : comparisonTrips.length ? (
+        <div className="table-panel comparison-table-wrap">
+          <table className="trips-table comparison-table">
+            <thead><tr><th>Trip / Date</th><th>Vehicle</th><th>Driver</th><th>Route</th>{compareFields.map(([label]) => <th key={label}>{label}</th>)}</tr></thead>
+            <tbody>{comparisonTrips.map((trip) => {
+              return (
+                <tr key={trip._id}>
+                  <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                  <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                  <td>{trip.driverId?.fullName || "Not assigned"}</td>
+                  <td>{formatTripRoute(trip)}</td>
+                  {compareFields.map(([label, amount]) => {
+                    const value = amount(trip);
+                    const otherVehicleMinimum = getOtherVehicleMinimum(trip, label);
+                    return <td className={expenseFields.has(label) && otherVehicleMinimum !== null && value > otherVehicleMinimum ? "comparison-higher-cost" : ""} key={label}>{formatRupees(centsToMoney(value))}</td>;
+                  })}
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+      ) : (
+        <section className="empty-panel"><GitCompareArrows size={36} /><h2>No comparable trips found</h2><p>Select vehicles and a date range with saved trips on a shared route to see their actual expenses.</p></section>
+      )}
     </div>
   );
 }
@@ -836,14 +1035,14 @@ function ProfitLossPage() {
       <div className="page-heading">
         <div><p className="eyebrow">Financial summary</p><h1>Profit / Loss</h1></div>
       </div>
-      <p className="financial-explainer">Calculated from trip freight minus diesel, FASTag, driver, transporter commission and other trip expenses. Cancelled trips are excluded.</p>
-      <div className="stat-grid financial-stat-grid report-stat-grid">
+      <p className="financial-explainer">Net profit is freight less trip expenses, including transporter commission. Advance payments affect the final balance, not profit. Cancelled trips are excluded.</p>
+      <div className="stat-grid financial-stat-grid">
         <StatCard title="Total Trip Income" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.income))} detail={tripsQuery.isError ? "Trip data unavailable" : `${totals.tripCount} active trips`} />
-        <StatCard title="Total Trip Expenses" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.expenses))} detail={tripsQuery.isError ? "Trip data unavailable" : "Recorded trip costs"} />
+        <StatCard title="Total Trip Expenses" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.expenses))} detail={tripsQuery.isError ? "Trip data unavailable" : "Excludes advances"} />
         <StatCard
           title={tripsQuery.isLoading || tripsQuery.isError ? "Net Profit / Loss" : totals.profit < 0n ? "Net Loss" : "Net Profit"}
           value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.profit))}
-          detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus expenses"}
+          detail={tripsQuery.isError ? "Trip data unavailable" : "Trip profit before advance deductions"}
         />
       </div>
       {tripsQuery.isLoading ? <div className="panel">Calculating trip results...</div> : tripsQuery.isError ? (
@@ -851,7 +1050,7 @@ function ProfitLossPage() {
       ) : totals.tripCount ? (
         <div className="table-panel">
           <table className="trips-table">
-            <thead><tr><th>Trip / Date</th><th>Transporter</th><th>Vehicle</th><th>Freight income</th><th>Trip expenses</th><th>Profit / Loss</th></tr></thead>
+            <thead><tr><th>Trip / Date</th><th>Transporter</th><th>Vehicle</th><th>Freight income</th><th>Trip expenses</th><th>Net profit</th></tr></thead>
             <tbody>{trips.filter((trip) => trip.tripStatus !== "cancelled").map((trip) => {
               const profit = calculateTripProfitCents(trip);
               return (
@@ -874,8 +1073,138 @@ function ProfitLossPage() {
   );
 }
 
+const defaultTripCalculatorValues = {
+  totalFreight: "90000",
+  transporterCommission: "3000",
+  diesel: "30000",
+  driver: "5000",
+  fastag: "10000",
+  extraExpenses: "5000"
+};
+
+function TripCalculatorPage() {
+  const [values, setValues] = useState(defaultTripCalculatorValues);
+  const amount = (value) => Number(value) || 0;
+  const totalFreight = amount(values.totalFreight);
+  const myFreight = totalFreight - amount(values.transporterCommission);
+  const totalExpenses =
+    amount(values.diesel) +
+    amount(values.driver) +
+    amount(values.fastag) +
+    amount(values.extraExpenses);
+  const netProfit = myFreight - totalExpenses;
+  const updateValue = (event) => {
+    const { name, value } = event.target;
+    setValues((current) => ({ ...current, [name]: value }));
+  };
+  const fields = [
+    { name: "totalFreight", label: "Total freight" },
+    { name: "transporterCommission", label: "Transporter commission" },
+    { name: "diesel", label: "Diesel" },
+    { name: "driver", label: "Driver" },
+    { name: "fastag", label: "FASTag" },
+    { name: "extraExpenses", label: "Extra expenses" }
+  ];
+
+  return (
+    <div className="page trip-calculator-page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Freight &amp; expenses</p><h1>Trip Profit Calculator</h1></div>
+        <button className="secondary-button calculator-reset" type="button" onClick={() => setValues(defaultTripCalculatorValues)}>
+          Reset values
+        </button>
+      </div>
+      <p className="calculator-intro">Enter your trip amounts to see your take-home freight and profit update instantly.</p>
+
+      <div className="calculator-results" aria-live="polite">
+        <section className="calculator-result">
+          <span>Total freight</span>
+          <strong>{formatRupees(totalFreight)}</strong>
+          <small>Before transporter commission</small>
+        </section>
+        <section className="calculator-result">
+          <span>Total expenses</span>
+          <strong>{formatRupees(totalExpenses)}</strong>
+          <small>Diesel, driver, FASTag &amp; extras</small>
+        </section>
+        <section className={`calculator-result calculator-profit ${netProfit < 0 ? "calculator-loss" : ""}`}>
+          <span>Net {netProfit < 0 ? "loss" : "profit"}</span>
+          <strong>{formatRupees(netProfit)}</strong>
+          <small>After commission and trip expenses</small>
+        </section>
+      </div>
+
+      <div className="calculator-content">
+        <section className="calculator-card">
+          <div className="calculator-section-heading">
+            <span className="calculator-section-icon"><Truck size={19} /></span>
+            <div><h2>Freight details</h2><p>Your earnings from this trip</p></div>
+          </div>
+          <div className="calculator-fields">
+            {fields.slice(0, 2).map((field) => (
+              <label className="calculator-field" key={field.name}>
+                <span>{field.label}</span>
+                <span className="calculator-input-wrap">
+                  <span aria-hidden="true">₹</span>
+                  <input
+                    type="number"
+                    name={field.name}
+                    min="0"
+                    step="0.01"
+                    value={values[field.name]}
+                    onChange={updateValue}
+                    aria-label={field.label}
+                  />
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="calculator-subtotal">
+            <span>My total freight</span>
+            <strong>{formatRupees(myFreight)}</strong>
+          </div>
+        </section>
+
+        <section className="calculator-card">
+          <div className="calculator-section-heading">
+            <span className="calculator-section-icon expenses"><CircleDollarSign size={19} /></span>
+            <div><h2>Trip expenses</h2><p>Add the costs for this trip</p></div>
+          </div>
+          <div className="calculator-fields">
+            {fields.slice(2).map((field) => (
+              <label className="calculator-field" key={field.name}>
+                <span>{field.label}</span>
+                <span className="calculator-input-wrap">
+                  <span aria-hidden="true">₹</span>
+                  <input
+                    type="number"
+                    name={field.name}
+                    min="0"
+                    step="0.01"
+                    value={values[field.name]}
+                    onChange={updateValue}
+                    aria-label={field.label}
+                  />
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="calculator-subtotal">
+            <span>Total expenses</span>
+            <strong>{formatRupees(totalExpenses)}</strong>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
+
 function BalancesPage() {
   const [selectedTransporter, setSelectedTransporter] = useState("");
+  const [balanceStatus, setBalanceStatus] = useState("pending");
+  const [editingTrip, setEditingTrip] = useState(null);
+  const queryClient = useQueryClient();
+  const toast = useToast();
   const tripsQuery = useQuery({
     queryKey: ["trips", "all"],
     queryFn: fetchAllTrips
@@ -888,20 +1217,33 @@ function BalancesPage() {
   const transporters = getTransporters(trips, transportersQuery.data || []);
   const selectedKey = selectedTransporter;
   const selectedTrips = selectedKey
-    ? trips.filter((trip) => getTripTransporterKey(trip) === selectedKey)
+    ? trips.filter((trip) =>
+        getTripTransporterKey(trip) === selectedKey &&
+        (trip.balanceStatus || "pending") === balanceStatus
+      )
     : [];
-  const totals = selectedTrips.reduce((current, trip) => ({
-    freight: current.freight + tripFreightCents(trip),
-    advances: current.advances + tripAdvanceCents(trip),
-    balance: current.balance + calculateTripBalanceCents(trip)
-  }), { freight: 0n, advances: 0n, balance: 0n });
+  const totalBalance = selectedTrips.reduce((current, trip) => current + calculateTripBalanceCents(trip), 0n);
+  const clearBalance = useMutation({
+    mutationFn: (tripId) => api(`/trips/${tripId}/clear`, { method: "POST" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trips"] });
+      toast.success("Balance marked as cleared.");
+    },
+    onError: (error) => toast.error(error.message || "Could not clear this balance.")
+  });
+
+  function markCleared(trip) {
+    if (window.confirm(`Mark the balance for ${trip.tripNumber} as cleared? This will prevent further edits.`)) {
+      clearBalance.mutate(trip._id);
+    }
+  }
 
   return (
     <div className="page">
       <div className="page-heading">
         <div><p className="eyebrow">Receivables</p><h1>Transporter Balances</h1></div>
       </div>
-      <p className="financial-explainer">Choose a transporter to see all linked trips, advances received and the amount still due.</p>
+      <p className="financial-explainer">Remaining transporter balance is my freight after commission minus advance received. Cleared balances remain visible but cannot be edited.</p>
       <section className="balance-filter-card">
         <label htmlFor="balance-transporter">Select transporter</label>
         <select
@@ -918,6 +1260,10 @@ function BalancesPage() {
           ))}
         </select>
       </section>
+      <div className="balance-status-tabs" role="group" aria-label="Balance status">
+        <button type="button" className={balanceStatus === "pending" ? "active" : ""} onClick={() => setBalanceStatus("pending")}>Pending</button>
+        <button type="button" className={balanceStatus === "cleared" ? "active" : ""} onClick={() => setBalanceStatus("cleared")}>Cleared</button>
+      </div>
 
       {tripsQuery.isError || transportersQuery.isError ? (
         <section className="empty-panel"><h2>Balances could not be loaded</h2><p>{tripsQuery.error?.message || transportersQuery.error?.message}</p></section>
@@ -925,32 +1271,42 @@ function BalancesPage() {
         <section className="empty-panel"><Wallet size={36} /><h2>No transporter balances yet</h2><p>Add a transporter, then select them while creating a trip to track outstanding balances.</p></section>
       ) : selectedTransporter ? (
         <>
-          <div className="stat-grid balance-stat-grid">
-            <StatCard title="Total Balance Due" value={formatRupees(centsToMoney(totals.balance))} detail={`Across ${selectedTrips.length} trips`} />
-            <StatCard title="Total Freight" value={formatRupees(centsToMoney(totals.freight))} detail="Freight recorded" />
-            <StatCard title="Advance Received" value={formatRupees(centsToMoney(totals.advances))} detail="Deducted from balance" />
+          <div className="balance-total">
+            <span>{balanceStatus === "pending" ? "Outstanding transporter balance" : "Cleared transporter balance"}</span>
+            <strong>{formatRupees(centsToMoney(totalBalance))}</strong>
+            <small>{selectedTrips.length} {selectedTrips.length === 1 ? "trip" : "trips"}</small>
           </div>
           {selectedTrips.length ? (
             <div className="table-panel">
               <table className="trips-table">
-                <thead><tr><th>Trip / Date</th><th>Route</th><th>Vehicle</th><th>Total freight</th><th>Advance received</th><th>Trip balance</th></tr></thead>
-                <tbody>{selectedTrips.map((trip) => (
-                  <tr key={trip._id}>
-                    <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
-                    <td><TripRouteSummary trip={trip} /></td>
-                    <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
-                    <td>{formatRupees(centsToMoney(tripFreightCents(trip)))}</td>
-                    <td>{formatRupees(centsToMoney(tripAdvanceCents(trip)))}</td>
-                    <td className="balance-due">{formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td>
-                  </tr>
-                ))}</tbody>
+                <thead><tr><th>Trip / Date</th><th>Route</th><th>Vehicle</th><th>Remaining balance</th><th>Status</th><th>Actions</th></tr></thead>
+                <tbody>{selectedTrips.map((trip) => {
+                  const cleared = balanceStatus === "cleared";
+                  return (
+                    <tr key={trip._id} className={cleared ? "balance-cleared-row" : ""}>
+                      <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
+                      <td><TripRouteSummary trip={trip} /></td>
+                      <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
+                      <td className="balance-due">{formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td>
+                      <td><span className={`balance-state ${cleared ? "cleared" : "pending"}`}>{cleared ? "Cleared" : "Pending"}</span></td>
+                      <td><div className="trip-actions">
+                        {!cleared && <>
+                          <button className="icon-action" aria-label={`Edit balance ${trip.tripNumber}`} title="Edit pending trip" onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
+                          <button className="secondary-button balance-clear-button" disabled={clearBalance.isPending} onClick={() => markCleared(trip)}>Mark cleared</button>
+                        </>}
+                        {cleared && <span className="balance-locked">Settled · editing disabled</span>}
+                      </div></td>
+                    </tr>
+                  );
+                })}</tbody>
               </table>
             </div>
           ) : (
-            <section className="empty-panel"><h2>No active trips for this transporter</h2><p>Cancelled trips are not included in the outstanding balance.</p></section>
+            <section className="empty-panel"><h2>No {balanceStatus} balances for this transporter</h2><p>Cancelled trips are not included.</p></section>
           )}
         </>
       ) : null}
+      {editingTrip && <TripFormModal trip={editingTrip} onClose={() => setEditingTrip(null)} />}
     </div>
   );
 }
@@ -963,6 +1319,7 @@ function TripFormModal({ trip = null, onClose }) {
   const hasSavedLegCommission = trip?.routeLegs?.some((leg) => moneyInCents(leg.transporterCommission) > 0n) || false;
   const [form, setForm] = useState(() => ({
     vehicleId: typeof trip?.vehicleId === "object" ? trip.vehicleId?._id : trip?.vehicleId || "",
+    driverId: typeof trip?.driverId === "object" ? trip.driverId?._id : trip?.driverId || "",
     transporterId: typeof trip?.transporterId === "object" ? trip.transporterId?._id : trip?.transporterId || "",
     tripDate: trip?.tripDate ? new Date(trip.tripDate).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10),
     routeLegs: trip?.routeLegs?.length
@@ -1003,6 +1360,10 @@ function TripFormModal({ trip = null, onClose }) {
   const transporters = useQuery({
     queryKey: ["transporters", "trip-form"],
     queryFn: () => api("/transporters")
+  });
+  const drivers = useQuery({
+    queryKey: ["drivers", "trip-form"],
+    queryFn: () => api("/drivers?status=active")
   });
   const saveTrip = useMutation({
     mutationFn: (data) => api(editing ? `/trips/${trip._id}` : "/trips", {
@@ -1098,7 +1459,7 @@ function TripFormModal({ trip = null, onClose }) {
       })),
       totalFreight,
       advance,
-      balanceFreight: centsToMoney(moneyInCents(totalFreight) - moneyInCents(advance)),
+      balanceFreight: balance,
       dieselExpense: sumTripLegAmount(form.routeLegs, "dieselExpense"),
       fastagRecharge: sumTripLegAmount(form.routeLegs, "fastagRecharge"),
       driverExpense: sumTripLegAmount(form.routeLegs, "driverExpense"),
@@ -1109,7 +1470,17 @@ function TripFormModal({ trip = null, onClose }) {
 
   const totalFreight = sumTripLegAmount(form.routeLegs, "totalFreight");
   const advance = sumTripLegAmount(form.routeLegs, "advance");
-  const balance = centsToMoney(moneyInCents(totalFreight) - moneyInCents(advance));
+  const transporterCommission = sumTripLegAmount(form.routeLegs, "transporterCommission");
+  const myFreight = centsToMoney(moneyInCents(totalFreight) - moneyInCents(transporterCommission));
+  const expenseFields = ["dieselExpense", "driverExpense", "fastagRecharge", "extraExpense"];
+  const totalExpenses = centsToMoney(
+    expenseFields.reduce((total, field) => total + moneyInCents(sumTripLegAmount(form.routeLegs, field)), 0n)
+  );
+  const netProfitCents = moneyInCents(myFreight) - moneyInCents(totalExpenses);
+  const netProfit = centsToMoney(netProfitCents);
+  const balance = centsToMoney(
+    moneyInCents(myFreight) - moneyInCents(advance)
+  );
   const tripLegs = form.routeLegs;
   const hasVehicles = vehicles.data?.length > 0;
   const hasTransporters = transporters.data?.length > 0;
@@ -1124,6 +1495,7 @@ function TripFormModal({ trip = null, onClose }) {
         </header>
         {vehicles.isError && <div className="form-error">Could not load vehicles: {vehicles.error.message}</div>}
         {transporters.isError && <div className="form-error">Could not load transporters: {transporters.error.message}</div>}
+        {drivers.isError && <div className="form-error">Could not load drivers: {drivers.error.message}</div>}
         {!vehicles.isLoading && !vehicles.isError && !hasVehicles && (
           <div className="trip-form-notice">Add a vehicle first in Vehicles before creating a trip.</div>
         )}
@@ -1135,6 +1507,13 @@ function TripFormModal({ trip = null, onClose }) {
             <label>Vehicle number<select name="vehicleId" value={form.vehicleId} onChange={updateField} required>
               <option value="">Select vehicle</option>
               {vehicles.data?.map((vehicle) => <option value={vehicle._id} key={vehicle._id}>{vehicle.registrationNumber} · {vehicle.vehicleType}</option>)}
+            </select></label>
+            <label>Driver (optional)<select name="driverId" value={form.driverId} onChange={updateField}>
+              <option value="">No driver selected</option>
+              {form.driverId && !drivers.data?.some((driver) => driver._id === form.driverId) && (
+                <option value={form.driverId}>{trip?.driverId?.fullName || "Previously assigned driver"}</option>
+              )}
+              {drivers.data?.map((driver) => <option value={driver._id} key={driver._id}>{driver.fullName}</option>)}
             </select></label>
             <label>Trip date<input type="date" name="tripDate" value={form.tripDate} onChange={updateField} required /></label>
             <label className="trip-form-wide">Transporter<select name="transporterId" value={transporterSelection} onChange={selectTransporter} required disabled={transporters.isLoading || transporters.isError}>
@@ -1177,8 +1556,11 @@ function TripFormModal({ trip = null, onClose }) {
           <div className="trip-section-title">Trip totals</div>
           <div className="trip-form-grid trip-money-grid">
             <label>Total freight<input value={totalFreight} readOnly /></label>
+            <label>My total freight<input value={formatRupees(myFreight)} readOnly /><small>Freight less transporter commission</small></label>
+            <label>Total expenses<input value={formatRupees(totalExpenses)} readOnly /><small>Diesel, driver, FASTag and extra expenses</small></label>
+            <label className="trip-profit-field">Net profit<input className={netProfitCents < 0n ? "trip-profit-negative" : "trip-profit-positive"} value={formatRupees(netProfit)} readOnly /><small>My total freight less trip expenses</small></label>
             <label>Total advance<input value={advance} readOnly /></label>
-            <label>Balance freight<input value={balance} readOnly aria-describedby="balance-help" /><small id="balance-help">Auto-calculated: total freight minus total advance</small></label>
+            <label>Remaining transporter balance<input value={formatRupees(balance)} readOnly aria-describedby="balance-help" /><small id="balance-help">My total freight less advance received</small></label>
           </div>
 
           <div className="trip-form-grid trip-status-grid">
@@ -1247,20 +1629,26 @@ function sumTripExpenses(trip) {
 }
 
 function tripExpenseCents(trip) {
-  const hasRouteLegs = Array.isArray(trip.routeLegs) && trip.routeLegs.length > 0;
-  const legExpenses = hasRouteLegs
-    ? trip.routeLegs.reduce((total, leg) => total +
-      moneyInCents(leg.dieselExpense) +
-      moneyInCents(leg.fastagRecharge) +
-      moneyInCents(leg.driverExpense) +
-      moneyInCents(leg.extraExpense) +
-      moneyInCents(leg.transporterCommission), 0n)
-    : moneyInCents(trip.dieselExpense) +
-      moneyInCents(trip.fastagRecharge) +
-      moneyInCents(trip.driverExpense) +
-      moneyInCents(trip.extraExpense);
-  const hasLegCommission = hasRouteLegs && trip.routeLegs.some((leg) => moneyInCents(leg.transporterCommission) > 0n);
-  return legExpenses + (hasLegCommission ? 0n : moneyInCents(trip.transporterCommission));
+  return tripOperatingExpenseCents(trip) + tripCommissionCents(trip);
+}
+
+function tripOperatingExpenseCents(trip) {
+  const fields = ["dieselExpense", "fastagRecharge", "driverExpense", "extraExpense"];
+  return Array.isArray(trip.routeLegs) && trip.routeLegs.length
+    ? trip.routeLegs.reduce((total, leg) =>
+      total + fields.reduce((legTotal, field) => legTotal + moneyInCents(leg[field]), 0n), 0n)
+    : fields.reduce((total, field) => total + moneyInCents(trip[field]), 0n);
+}
+
+function tripCommissionCents(trip) {
+  if (!Array.isArray(trip.routeLegs) || !trip.routeLegs.length) {
+    return moneyInCents(trip.transporterCommission);
+  }
+  const legCommission = trip.routeLegs.reduce(
+    (total, leg) => total + moneyInCents(leg.transporterCommission),
+    0n
+  );
+  return legCommission > 0n ? legCommission : moneyInCents(trip.transporterCommission);
 }
 
 function tripFreightCents(trip) {
@@ -1276,11 +1664,15 @@ function tripAdvanceCents(trip) {
 }
 
 function calculateTripProfitCents(trip) {
-  return tripFreightCents(trip) - tripExpenseCents(trip);
+  return tripFreightCents(trip) -
+    tripCommissionCents(trip) -
+    tripOperatingExpenseCents(trip);
 }
 
 function calculateTripBalanceCents(trip) {
-  return tripFreightCents(trip) - tripAdvanceCents(trip);
+  return tripFreightCents(trip) -
+    tripCommissionCents(trip) -
+    tripAdvanceCents(trip);
 }
 
 function sumTripFinancials(trips) {
@@ -1291,38 +1683,10 @@ function sumTripFinancials(trips) {
     return {
       income: totals.income + income,
       expenses: totals.expenses + expenses,
-      profit: totals.profit + income - expenses,
+      profit: totals.profit + calculateTripProfitCents(trip),
       tripCount: totals.tripCount + 1
     };
   }, { income: 0n, expenses: 0n, profit: 0n, tripCount: 0 });
-}
-
-function getVehicleReportRows(trips) {
-  const rows = new Map();
-  trips.forEach((trip) => {
-    const vehicleId = typeof trip.vehicleId === "object" ? trip.vehicleId?._id : trip.vehicleId;
-    const key = vehicleId || "unavailable";
-    const row = rows.get(key) || {
-      key,
-      vehicle: trip.vehicleId?.registrationNumber || "Vehicle unavailable",
-      tripCount: 0,
-      income: 0n,
-      expenses: 0n,
-      profit: 0n
-    };
-    if (trip.tripStatus !== "cancelled") {
-      const income = tripFreightCents(trip);
-      const expenses = tripExpenseCents(trip);
-      row.tripCount += 1;
-      row.income += income;
-      row.expenses += expenses;
-      row.profit += income - expenses;
-    }
-    rows.set(key, row);
-  });
-  return [...rows.values()]
-    .filter((row) => row.tripCount > 0)
-    .sort((first, second) => first.vehicle.localeCompare(second.vehicle));
 }
 
 function createEmptyTripLeg() {
@@ -1363,6 +1727,27 @@ function getTripRouteLegs(trip) {
   return Array.isArray(trip.routeLegs) && trip.routeLegs.length
     ? trip.routeLegs
     : [{ sourceLocation: trip.sourceLocation, destinationLocation: trip.destinationLocation }];
+}
+
+function getTripRouteKey(trip) {
+  const route = formatTripRoute(trip);
+  return route === "Route unavailable" ? "" : route.toLocaleLowerCase();
+}
+
+function getTripVehicleId(trip) {
+  return typeof trip.vehicleId === "object" ? trip.vehicleId?._id : trip.vehicleId;
+}
+
+function getTripDriverId(trip) {
+  return typeof trip.driverId === "object" ? trip.driverId?._id : trip.driverId;
+}
+
+function tripCategoryCents(trip, field) {
+  if (!Array.isArray(trip.routeLegs) || !trip.routeLegs.length) return moneyInCents(trip[field]);
+  const legTotal = trip.routeLegs.reduce((total, leg) => total + moneyInCents(leg[field]), 0n);
+  return field === "transporterCommission" && legTotal === 0n
+    ? moneyInCents(trip[field])
+    : legTotal;
 }
 
 function formatTripEndpoints(trip) {
@@ -1724,59 +2109,6 @@ function DriverDocumentUpload({ label, value, onChange, onError }) {
   );
 }
 
-function ReportsPage() {
-  const [dateFrom, setDateFrom] = useState("");
-  const [dateTo, setDateTo] = useState("");
-  const tripsQuery = useQuery({
-    queryKey: ["trips", "all"],
-    queryFn: fetchAllTrips
-  });
-  const trips = (tripsQuery.data || []).filter((trip) => {
-    const tripDate = new Date(trip.tripDate).toISOString().slice(0, 10);
-    return (!dateFrom || tripDate >= dateFrom) && (!dateTo || tripDate <= dateTo);
-  });
-  const totals = sumTripFinancials(trips);
-  const vehicleRows = getVehicleReportRows(trips);
-
-  return (
-    <div className="page">
-      <div className="page-heading">
-        <div><p className="eyebrow">Automatic summary</p><h1>Reports</h1></div>
-      </div>
-      <p className="financial-explainer">Reports are calculated from your saved trips and update automatically when trip details change.</p>
-      <div className="report-filter-row">
-        <label>From date<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-        <label>To date<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
-      </div>
-      <div className="stat-grid financial-stat-grid">
-        <StatCard title="Active trips" value={String(totals.tripCount)} detail={`${trips.length} total, cancelled included`} />
-        <StatCard title="Freight income" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.income))} detail="Active trips only" />
-        <StatCard title="Trip expenses" value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.expenses))} detail="Diesel, FASTag, driver, transporter commission and extra costs" />
-        <StatCard title={totals.profit < 0n ? "Net loss" : "Net profit"} value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(totals.profit))} detail="Freight minus trip expenses" />
-      </div>
-      <section className="panel report-panel">
-        <div className="panel-heading"><div><p className="eyebrow">Fleet performance</p><h2>Vehicle-wise report</h2></div></div>
-        {tripsQuery.isLoading ? <div className="empty-list">Building report...</div> : tripsQuery.isError ? (
-          <div className="empty-list">Report data could not be loaded: {tripsQuery.error.message}</div>
-        ) : vehicleRows.length ? (
-          <div className="report-table-wrap">
-            <table>
-              <thead><tr><th>Vehicle</th><th>Trips</th><th>Freight income</th><th>Trip expenses</th><th>Profit / Loss</th></tr></thead>
-              <tbody>{vehicleRows.map((row) => (
-                <tr key={row.key}>
-                  <td><strong>{row.vehicle}</strong></td><td>{row.tripCount}</td>
-                  <td>{formatRupees(centsToMoney(row.income))}</td><td>{formatRupees(centsToMoney(row.expenses))}</td>
-                  <td className={row.profit < 0n ? "financial-loss" : "financial-profit"}>{formatRupees(centsToMoney(row.profit))}</td>
-                </tr>
-              ))}</tbody>
-            </table>
-          </div>
-        ) : <div className="empty-list">No trips found for this date range.</div>}
-      </section>
-    </div>
-  );
-}
-
 function ProfileSettings({ session }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -1966,15 +2298,16 @@ function AuthScreen() {
           ownerName: form.get("ownerName"), city: form.get("city"), state: form.get("state")
         };
     try {
-      await api(`/auth/${action}`, { method: "POST", body: JSON.stringify(body) });
+      const session = await api(`/auth/${action}`, { method: "POST", body: JSON.stringify(body) });
       if (action === "register") {
         await api("/auth/logout", { method: "POST" });
+        queryClient.clear();
         queryClient.setQueryData(["session"], null);
         setMode("login");
         toast.success("Your account has been created. Please log in.");
       } else {
+        queryClient.setQueryData(["session"], session);
         toast.success("You have logged in successfully.");
-        queryClient.invalidateQueries({ queryKey: ["session"] });
       }
     } catch (authError) {
       const message = authError instanceof Error ? authError.message : "Authentication failed";

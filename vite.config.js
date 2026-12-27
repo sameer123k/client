@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       proxy: {
         "/api": {
-          target: env.VITE_API_BASE_URL || "https://server-alpha-one-24.vercel.app",
+          target: env.VITE_API_BASE_URL || "http://localhost:5000",
           changeOrigin: true,
           secure: true
         }
