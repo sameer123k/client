@@ -505,9 +505,13 @@ td { color: #475569; font-size: 13px; }
 }
 
 @media (max-width: 640px) {
-  .topbar { height: 60px; padding: 0 16px; }
+  .topbar { height: 60px; gap: 8px; padding: 0 12px; overflow: hidden; }
+  .topbar .menu-button { width: 32px; height: 36px; flex: none; }
   .search-box { display: none; }
-  .quick-add { display: inline-flex; align-items: center; height: 36px; padding: 0 9px; font-size: 12px; white-space: nowrap; }
+  .topbar-actions { min-width: 0; gap: 4px; }
+  .quick-add { height: 36px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
+  .topbar-icon-button, .topbar-profile, .logout-button { width: 36px; height: 36px; flex: none; padding: 0; }
+  .logout-button span { display: none; }
   .page { padding: 22px 16px 40px; }
   .toast-region { top: 12px; right: 12px; width: calc(100vw - 24px); }
   .page-heading { align-items: center; }
@@ -589,12 +593,26 @@ td { color: #475569; font-size: 13px; }
   .auth-card .form-row { grid-template-columns: 1fr; }
   .auth-submit { min-height: 48px; margin-top: 6px; border-radius: 11px; }
   .mode-switch { min-height: 44px; margin-top: 12px; line-height: 1.4; }
-  .auth-layout { grid-template-rows: auto auto auto 1fr auto; gap: 16px; }
+  .auth-layout { grid-template-rows: auto auto auto auto; gap: 16px; }
   .auth-mobile-details { gap: 6px; }
   .auth-mobile-details > div { align-items: flex-start; flex-direction: column; gap: 5px; padding: 9px 8px; }
-  .auth-mobile-details strong { font-size: 9px; }
+  .auth-mobile-details strong { font-size: 10px; }
   .auth-mobile-details small { font-size: 8px; }
-  .auth-mobile-footer { padding-top: 12px; }
+  .auth-mobile-footer { padding-top: 8px; }
+  .auth-card { overflow-wrap: anywhere; }
+}
+
+@media (max-width: 380px) {
+  .topbar { padding: 0 8px; }
+  .topbar-actions { gap: 3px; }
+  .quick-add { max-width: 68px; padding: 0 6px; overflow: hidden; text-overflow: ellipsis; }
+  .topbar-icon-button, .topbar-profile, .logout-button { width: 34px; height: 34px; }
+  .page { padding-left: 12px; padding-right: 12px; }
+  .stat-card { padding: 13px; }
+  .stat-card strong { font-size: 21px; }
+  .auth-layout { padding-left: 12px; padding-right: 12px; }
+  .auth-card { padding-left: 16px; padding-right: 16px; }
+  .auth-mobile-details small { white-space: normal; }
 }
 
 .trip-calculator-page { max-width: 1320px; }
@@ -978,7 +996,11 @@ td { height: 58px; padding: 12px 16px; color: #344054; border-bottom-color: #edf
 }
 
 @media (max-width: 640px) {
-  .topbar { height: 64px; padding: 0 16px; }
+  .topbar { height: 60px; gap: 8px; padding: 0 12px; overflow: hidden; }
+  .topbar .menu-button { width: 32px; height: 36px; flex: none; }
+  .topbar-actions { min-width: 0; gap: 4px; }
+  .topbar-icon-button, .topbar-profile, .logout-button { width: 36px; height: 36px; flex: none; padding: 0; }
+  .logout-button span { display: none; }
   .page { padding: 24px 16px 44px; }
   .page-heading { margin-bottom: 22px; }
   .page-heading h1 { font-size: 24px; }
