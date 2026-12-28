@@ -509,7 +509,7 @@ td { color: #475569; font-size: 13px; }
   .topbar .menu-button { width: 32px; height: 36px; flex: none; }
   .search-box { display: none; }
   .topbar-actions { min-width: 0; gap: 4px; }
-  .quick-add { height: 36px; padding: 0 8px; font-size: 11px; white-space: nowrap; }
+  .quick-add { height: 32px; padding: 0 7px; font-size: 10px; white-space: nowrap; }
   .topbar-icon-button, .topbar-profile, .logout-button { width: 36px; height: 36px; flex: none; padding: 0; }
   .logout-button span { display: none; }
   .page { padding: 22px 16px 40px; }
@@ -591,8 +591,8 @@ td { color: #475569; font-size: 13px; }
   .auth-card label { font-size: 12px; }
   .auth-card input { height: 48px; margin-top: 7px; border-radius: 10px; padding: 0 13px; font-size: 16px; }
   .auth-card .form-row { grid-template-columns: 1fr; }
-  .auth-submit { min-height: 48px; margin-top: 6px; border-radius: 11px; }
-  .mode-switch { min-height: 44px; margin-top: 12px; line-height: 1.4; }
+  .auth-submit { min-height: 44px; margin-top: 6px; border-radius: 10px; font-size: 14px; }
+  .mode-switch { min-height: 38px; margin-top: 10px; line-height: 1.35; font-size: 12px; }
   .auth-layout { grid-template-rows: auto auto auto auto; gap: 16px; }
   .auth-mobile-details { gap: 6px; }
   .auth-mobile-details > div { align-items: flex-start; flex-direction: column; gap: 5px; padding: 9px 8px; }
@@ -1001,10 +1001,12 @@ td { height: 58px; padding: 12px 16px; color: #344054; border-bottom-color: #edf
   .topbar-actions { min-width: 0; gap: 4px; }
   .topbar-icon-button, .topbar-profile, .logout-button { width: 36px; height: 36px; flex: none; padding: 0; }
   .logout-button span { display: none; }
+  .quick-add { height: 32px; padding: 0 7px; font-size: 10px; }
   .page { padding: 24px 16px 44px; }
   .page-heading { margin-bottom: 22px; }
   .page-heading h1 { font-size: 24px; }
   .dashboard-heading-copy { max-width: 280px; font-size: 12px; }
+  .dashboard-card-action { min-height: 28px; padding: 0 9px; font-size: 11px; }
   .stat-grid, .dashboard-stat-grid { gap: 10px; }
   .stat-card { border-radius: 12px; padding: 16px; }
   .stat-card strong { font-size: 23px; }
@@ -1043,3 +1045,10 @@ td { height: 58px; padding: 12px 16px; color: #344054; border-bottom-color: #edf
   box-shadow: 0 8px 18px rgba(49,94,251,.28);
 }
 .nav-item.active svg { color: #fff; }
+
+@media (max-width: 640px) {
+  .auth-submit { min-height: 44px; font-size: 14px; }
+  .mode-switch { min-height: 38px; font-size: 12px; }
+  .page-heading > .primary-button { min-height: 36px; height: 36px; padding: 0 10px; font-size: 12px; }
+  .support-trigger { min-height: 38px; height: 38px; padding: 0 12px; font-size: 12px; }
+}
