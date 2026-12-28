@@ -2,12 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BadgeCheck, Building2, BusFront, Calculator, Camera, CheckCircle2, GitCompareArrows,
+  BadgeCheck, Bell, Building2, BusFront, Calculator, Camera, CheckCircle2, GitCompareArrows,
   CircleDollarSign, Eye, Hash, LayoutDashboard, LifeBuoy, LogOut, Mail, MapPin, Menu,
   MessageCircle, Pencil, Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet,
   X, XCircle
 } from "lucide-react";
 import { api } from "./services/api";
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 const ToastContext = createContext(null);
 
@@ -86,6 +87,7 @@ export default function App() {
 function AppContent() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
   const queryClient = useQueryClient();
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -93,6 +95,12 @@ function AppContent() {
   const sessionQuery = useQuery({
     queryKey: ["session"],
     queryFn: () => api("/auth/me").catch(() => null),
+    retry: false
+  });
+  const notificationTrips = useQuery({
+    queryKey: ["notifications", "trips"],
+    queryFn: fetchAllTrips,
+    enabled: Boolean(sessionQuery.data),
     retry: false
   });
 
@@ -137,6 +145,26 @@ function AppContent() {
   const session = sessionQuery.data;
   if (!session) return <AuthScreen />;
 
+  const pendingDeliveredTrips = (notificationTrips.data || []).filter((trip) =>
+    trip.tripStatus !== "cancelled" &&
+    trip.podStatus === "delivered" &&
+    (trip.balanceStatus || "pending") !== "cleared" &&
+    calculateTripBalanceCents(trip) > 0n
+  );
+  const notificationItems = pendingDeliveredTrips.map((trip) => {
+    const vehicleNumber = typeof trip.vehicleId === "object"
+      ? trip.vehicleId?.registrationNumber
+      : "";
+    const route = formatTripRoute(trip);
+    return {
+      key: `balance-${trip._id}`,
+      icon: "balance",
+      title: "Transporter balance pending",
+      detail: `${getTripTransporterLabel(trip)} · ${trip.tripNumber || "Trip"}${vehicleNumber ? ` · ${vehicleNumber}` : ""} · POD delivered${route ? ` · ${route}` : ""} · ${formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}`,
+      to: "/balances"
+    };
+  });
+
   return (
     <div className="app-shell">
       {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
@@ -145,9 +173,7 @@ function AppContent() {
           <div className="brand-mark">
             {session.user?.profileImage
               ? <img src={session.user.profileImage} alt="" />
-              : session.user?.name?.trim()
-                ? session.user.name.trim().slice(0, 1).toUpperCase()
-                : <Truck size={21} />}
+              : <Truck size={21} />}
           </div>
           <div className="brand-info">
             <strong>{session.user?.name || "Administrator"}</strong>
@@ -175,6 +201,21 @@ function AppContent() {
           <div className="search-box"><Search size={17} /><input placeholder="Search trips, vehicles, parties..." /></div>
           <div className="topbar-actions">
             <button className="quick-add" onClick={() => setQuickAddOpen(true)}>+ Quick Add</button>
+            <button
+              className={`topbar-icon-button ${notificationsOpen ? "active" : ""}`}
+              title="Notifications"
+              aria-label="Notifications"
+              aria-expanded={notificationsOpen}
+              onClick={() => setNotificationsOpen((open) => !open)}
+            >
+              <Bell size={18} />
+              {notificationItems.length > 0 && <span className="notification-dot" />}
+            </button>
+            <Link className="topbar-profile" to="/settings" title="User profile" aria-label="Open user profile">
+              {session.user?.profileImage
+                ? <img src={session.user.profileImage} alt="" />
+                : <UserRound size={19} />}
+            </Link>
             <LogoutButton />
           </div>
         </header>
@@ -192,6 +233,33 @@ function AppContent() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      {notificationsOpen && (
+        <>
+          <button className="notification-backdrop" aria-label="Close notifications" onClick={() => setNotificationsOpen(false)} />
+          <aside className="notification-drawer" aria-label="Notifications">
+            <header className="notification-drawer-header">
+              <div><p className="eyebrow">Delivered POD balances</p><h2>Transporter notifications</h2></div>
+              <button type="button" className="notification-close" aria-label="Close notifications" onClick={() => setNotificationsOpen(false)}><X size={18} /></button>
+            </header>
+            <div className="notification-drawer-summary">
+              <span>{notificationItems.length}</span>
+              <p>pending transporter balances</p>
+            </div>
+            <div className="notification-list">
+              {notificationItems.length ? notificationItems.map((item) => (
+                <Link className="notification-item" to={item.to} key={item.key} onClick={() => setNotificationsOpen(false)}>
+                  <span className={`notification-item-icon ${item.icon}`}>
+                    {item.icon === "driver" || item.icon === "transporter" ? <UserRound size={18} /> : item.icon === "balance" ? <Wallet size={18} /> : <Truck size={18} />}
+                  </span>
+                  <span className="notification-item-copy"><strong>{item.title}</strong><small>{item.detail}</small></span>
+                </Link>
+              )) : (
+                <div className="notification-empty"><CheckCircle2 size={28} /><strong>All balances received</strong><span>No delivered-POD transporter balance is pending.</span></div>
+              )}
+            </div>
+          </aside>
+        </>
+      )}
       {quickAddOpen && <TripFormModal onClose={() => setQuickAddOpen(false)} />}
       <SupportWidget />
     </div>
@@ -290,6 +358,10 @@ function Dashboard() {
     queryKey: ["trips", "all"],
     queryFn: fetchAllTrips
   });
+  const driversQuery = useQuery({
+    queryKey: ["drivers", "dashboard"],
+    queryFn: () => api("/drivers")
+  });
   const trips = tripsQuery.data || [];
   const selectedVehicle = vehicles.data?.find((vehicle) => vehicle._id === selectedVehicleId);
   const vehicleTrips = selectedVehicleId
@@ -308,7 +380,11 @@ function Dashboard() {
   return (
     <div className="page">
       <div className="page-heading">
-        <div><p className="eyebrow">Today</p><h1>Business Overview</h1></div>
+        <div>
+          <p className="eyebrow">Today</p>
+          <h1>Business Overview</h1>
+          <p className="dashboard-heading-copy">A clear view of your fleet, trips and monthly financial performance.</p>
+        </div>
         <Link className="primary-button" to="/trips">+ New Trip</Link>
       </div>
       <div className="dashboard-vehicle-filter">
@@ -348,7 +424,31 @@ function Dashboard() {
           value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(month.profit))}
           detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus trip expenses"}
         />
+        <StatCard
+          title="Total Drivers"
+          value={driversQuery.isLoading ? "—" : String(driversQuery.data?.length ?? 0)}
+          detail={`${driversQuery.data?.filter((driver) => driver.status === "active").length ?? 0} active`}
+          action={<Link className="dashboard-card-action" to="/drivers">View</Link>}
+        />
       </div>
+      <section className="dashboard-charts">
+        <div className="panel dashboard-chart-panel">
+          <div className="panel-heading"><div><p className="eyebrow">Financials</p><h2>Revenue & Payments</h2></div></div>
+          <ResponsiveContainer width="100%" height={260}>
+            <BarChart data={activeVehicleTrips.slice(0, 8).map((trip) => ({ name: trip.tripNumber, revenue: Number(centsToMoney(tripFreightCents(trip))), payments: Number(centsToMoney(tripAdvanceCents(trip))) }))}>
+              <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" /><YAxis /><Tooltip /><Legend /><Bar dataKey="revenue" fill="#2563eb" /><Bar dataKey="payments" fill="#22c55e" />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+        <div className="panel dashboard-chart-panel">
+          <div className="panel-heading"><div><p className="eyebrow">Activity</p><h2>Trips Overview</h2></div></div>
+          <ResponsiveContainer width="100%" height={260}>
+            <LineChart data={activeVehicleTrips.slice(0, 8).map((trip, index) => ({ name: trip.tripNumber, trips: index + 1 }))}>
+              <CartesianGrid strokeDasharray="3 3" /><XAxis dataKey="name" /><YAxis allowDecimals={false} /><Tooltip /><Legend /><Line type="monotone" dataKey="trips" stroke="#7c3aed" />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </section>
       <section className="panel">
         <div className="panel-heading">
           <div><p className="eyebrow">Latest activity</p><h2>{selectedVehicle ? `Recent Trips · ${selectedVehicle.registrationNumber}` : "Recent Trips"}</h2></div>
@@ -416,11 +516,65 @@ function StatCard({ title, value, detail, action }) {
   );
 }
 
+function toDateInput(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString().slice(0, 10);
+}
+
+function RenewalBadge({ date }) {
+  if (!date) return <span className="renewal-badge renewal-empty">—</span>;
+  const expiry = new Date(date);
+  if (Number.isNaN(expiry.getTime())) return <span className="renewal-badge renewal-empty">—</span>;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const remaining = Math.ceil((expiry.getTime() - today.getTime()) / 86400000);
+  let label = "Valid";
+  let tone = "valid";
+  let indicator = "🟢";
+  if (remaining <= 0) { label = remaining === 0 ? "Due Today" : "Expired"; tone = "expired"; indicator = "🔴"; }
+  else if (remaining <= 15) { label = "Renewal Due Soon"; tone = "due"; indicator = "🟠"; }
+  else if (remaining <= 30) { label = "Upcoming Renewal"; tone = "upcoming"; indicator = "🟡"; }
+  return <span className={`renewal-badge renewal-${tone}`} title={label}><span>{indicator}</span>{remaining} days<small>{label}</small></span>;
+}
+
+function exportTripsExcel(trips) {
+  const escapeXml = (value) => String(value ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const rows = trips.map((trip) => [
+    formatTripDate(trip.tripDate),
+    formatTripRoute(trip),
+    getTripTransporterLabel(trip),
+    trip.vehicleId?.registrationNumber || "",
+    centsToMoney(tripFreightCents(trip)),
+    centsToMoney(calculateTripBalanceCents(trip)),
+    podLabel(trip.podStatus)
+  ]);
+  const worksheet = [["Date", "Route", "Transporter", "Vehicle", "Freight", "Remaining balance", "POD"], ...rows]
+    .map((row) => `<Row>${row.map((cell) => `<Cell><Data ss:Type="String">${escapeXml(cell)}</Data></Cell>`).join("")}</Row>`).join("");
+  const xml = `<?xml version="1.0"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"><Worksheet ss:Name="Trips"><Table>${worksheet}</Table></Worksheet></Workbook>`;
+  const url = URL.createObjectURL(new Blob([xml], { type: "application/vnd.ms-excel" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `trips-${new Date().toISOString().slice(0, 10)}.xls`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function exportTripsPdf(trips) {
+  const printWindow = window.open("", "_blank");
+  if (!printWindow) return;
+  const rows = trips.map((trip) => `<tr><td>${formatTripDate(trip.tripDate)}</td><td>${formatTripRoute(trip)}</td><td>${getTripTransporterLabel(trip)}</td><td>${trip.vehicleId?.registrationNumber || ""}</td><td>${formatRupees(centsToMoney(tripFreightCents(trip)))}</td><td>${formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td></tr>`).join("");
+  printWindow.document.write(`<html><head><title>Trips Report</title><style>body{font-family:Arial;padding:24px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccc;padding:6px;font-size:12px}th{background:#f1f5f9}</style></head><body><h1>Trips Report</h1><table><thead><tr><th>Date</th><th>Route</th><th>Transporter</th><th>Vehicle</th><th>Freight</th><th>Balance</th></tr></thead><tbody>${rows}</tbody></table></body></html>`);
+  printWindow.document.close();
+  printWindow.onload = () => printWindow.print();
+}
+
 function VehiclesPage() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [showForm, setShowForm] = useState(false);
   const [editingVehicle, setEditingVehicle] = useState(null);
+  const [viewingVehicle, setViewingVehicle] = useState(null);
   const [error, setError] = useState("");
   const vehicles = useQuery({
     queryKey: ["vehicles"],
@@ -457,6 +611,11 @@ function VehiclesPage() {
         vehicleType: String(form.get("vehicleType")).trim(),
         model: String(form.get("model") || "").trim(),
         make: String(form.get("make") || "").trim(),
+        insuranceDate: String(form.get("insuranceDate") || "") || undefined,
+        permitExpiry: String(form.get("permitExpiry") || "") ? `${form.get("permitExpiry")}T00:00:00Z` : undefined,
+        taxRenewalDate: String(form.get("taxRenewalDate") || "") || undefined,
+        pucExpiry: String(form.get("pucExpiry") || "") ? `${form.get("pucExpiry")}T00:00:00Z` : undefined,
+        weightPassing: String(form.get("weightPassing") || "").trim(),
         status: String(form.get("status") || "active")
       }
     });
@@ -471,10 +630,18 @@ function VehiclesPage() {
       {showForm && (
       <form className="form-panel" onSubmit={submit} key={editingVehicle?._id || "new-vehicle"}>
           <div className="form-row">
-          <label>Registration Number<input name="registrationNumber" defaultValue={editingVehicle?.registrationNumber || ""} required placeholder="MH 12 AB 1234" /></label>
-          <label>Vehicle Type<input name="vehicleType" defaultValue={editingVehicle?.vehicleType || ""} required placeholder="Truck / Container / Tempo" /></label>
-          <label>Make<input name="make" defaultValue={editingVehicle?.make || ""} placeholder="Tata" /></label>
-          <label>Model<input name="model" defaultValue={editingVehicle?.model || ""} placeholder="407" /></label>
+          <label>Registration Number<input name="registrationNumber" defaultValue={editingVehicle?.registrationNumber || ""} required minLength={3} maxLength={20} placeholder="MH 12 AB 1234" /></label>
+          <label>Vehicle Type<select name="vehicleType" defaultValue={editingVehicle?.vehicleType || "Open"} required>
+            <option value="Open">Open</option><option value="Container">Container</option>
+            {editingVehicle?.vehicleType && !["Open", "Container"].includes(editingVehicle.vehicleType) && <option value={editingVehicle.vehicleType}>{editingVehicle.vehicleType} (legacy)</option>}
+          </select></label>
+          <label>Make<input name="make" defaultValue={editingVehicle?.make || ""} maxLength={80} placeholder="Tata" /></label>
+          <label>Model<input name="model" defaultValue={editingVehicle?.model || ""} maxLength={80} placeholder="407" /></label>
+          <label>Insurance Date (365-day expiry)<input name="insuranceDate" type="date" defaultValue={toDateInput(editingVehicle?.insuranceDate)} /></label>
+          <label>Permit Renewal Date<input name="permitExpiry" type="date" defaultValue={toDateInput(editingVehicle?.permitExpiry)} /></label>
+          <label>Tax Renewal Date<input name="taxRenewalDate" type="date" defaultValue={toDateInput(editingVehicle?.taxRenewalDate)} /></label>
+          <label>PUC Renewal Date<input name="pucExpiry" type="date" defaultValue={toDateInput(editingVehicle?.pucExpiry)} /></label>
+          <label>Weight Passing<input name="weightPassing" defaultValue={editingVehicle?.weightPassing || ""} maxLength={50} placeholder="e.g. 12 tonnes" /></label>
           <label>Status<select name="status" defaultValue={editingVehicle?.status || "active"}>
             <option value="active">Active</option><option value="inactive">Inactive</option><option value="maintenance">Maintenance</option>
           </select></label>
@@ -488,16 +655,35 @@ function VehiclesPage() {
       )}
       {vehicles.isLoading ? <div className="panel">Loading vehicles...</div> : vehicles.data?.length ? (
         <div className="table-panel">
-          <table><thead><tr><th>Registration</th><th>Type</th><th>Status</th><th>Action</th></tr></thead><tbody>
+          <table><thead><tr><th>Vehicle Number</th><th>Type</th><th>Model</th><th>Insurance</th><th>Permit</th><th>Tax</th><th>PUC</th><th>Status</th><th>Actions</th></tr></thead><tbody>
             {vehicles.data.map((vehicle) => <tr key={vehicle._id}>
               <td><strong>{vehicle.registrationNumber}</strong></td><td>{vehicle.vehicleType}</td>
+              <td>{vehicle.model || "—"}</td>
+              <td><RenewalBadge date={vehicle.insuranceExpiry || vehicle.insuranceDate} /></td>
+              <td><RenewalBadge date={vehicle.permitExpiry} /></td>
+              <td><RenewalBadge date={vehicle.taxRenewalDate} /></td>
+              <td><RenewalBadge date={vehicle.pucExpiry} /></td>
               <td><span className={`status ${vehicle.status}`}>{vehicle.status}</span></td>
-              <td><button className="icon-action" aria-label={`Edit ${vehicle.registrationNumber}`} title="Edit vehicle" onClick={() => openVehicleForm(vehicle)}><Pencil size={16} /></button></td>
+              <td><div className="trip-actions">
+                <button className="icon-action" aria-label={`View ${vehicle.registrationNumber}`} title="View vehicle" onClick={() => setViewingVehicle(vehicle)}><Eye size={16} /></button>
+                <button className="icon-action" aria-label={`Edit ${vehicle.registrationNumber}`} title="Edit vehicle" onClick={() => openVehicleForm(vehicle)}><Pencil size={16} /></button>
+              </div></td>
             </tr>)}
           </tbody></table>
         </div>
       ) : (
         <section className="empty-panel"><Truck size={36} /><h2>Add your first vehicle</h2><p>Start by recording a registration number and vehicle type.</p><button className="primary-button" onClick={() => openVehicleForm()}>Add Vehicle</button></section>
+      )}
+      {viewingVehicle && (
+        <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setViewingVehicle(null)}>
+          <section className="trip-modal" role="dialog" aria-modal="true">
+            <header className="trip-modal-header"><div><p className="eyebrow">Vehicle record</p><h2>{viewingVehicle.registrationNumber}</h2></div><button className="modal-close" onClick={() => setViewingVehicle(null)}><X size={20} /></button></header>
+            <div className="driver-details-grid">
+              <div><span>Vehicle Type</span><strong>{viewingVehicle.vehicleType}</strong></div><div><span>Model</span><strong>{viewingVehicle.model || "—"}</strong></div>
+              <div><span>Weight Passing</span><strong>{viewingVehicle.weightPassing || "—"}</strong></div><div><span>Status</span><strong>{viewingVehicle.status}</strong></div>
+            </div>
+          </section>
+        </div>
       )}
     </div>
   );
@@ -654,7 +840,7 @@ function TransporterFormFields({ transporter, onClose }) {
           <div className="transporter-form-grid">
             <label>Transport name<input name="transportName" defaultValue={transporter?.transportName || ""} placeholder="e.g. North Star Logistics" required maxLength={120} /></label>
             <label>Transporter name<input name="transporterName" defaultValue={transporter?.transporterName || ""} placeholder="Contact person’s name" required maxLength={100} /></label>
-            <label>Contact number<input name="mobile" type="tel" defaultValue={transporter?.mobile || ""} placeholder="10-digit mobile number" required minLength={10} maxLength={20} /></label>
+            <label>Contact number<input name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" defaultValue={transporter?.mobile || ""} placeholder="10-digit mobile number" required minLength={10} maxLength={10} title="Enter exactly 10 digits" /></label>
           </div>
           <div className="business-card-field">
             <div className="business-card-copy"><strong>Business card photo</strong><span>Keep a photo of their card for future reference. JPG, PNG or WebP · up to 512 KB.</span></div>
@@ -793,6 +979,10 @@ function TripsPage() {
         </select></label>
         <label>From date<input type="date" value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
         <label>To date<input type="date" value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
+        <div className="trip-export-actions">
+          <button type="button" className="secondary-button" onClick={() => exportTripsExcel(filteredTrips)}>Export to Excel</button>
+          <button type="button" className="secondary-button" onClick={() => exportTripsPdf(filteredTrips)}>Export to PDF</button>
+        </div>
       </div>
       {!trips.isLoading && !trips.isError && (
         <div className="stat-grid financial-stat-grid trip-summary-grid">
@@ -860,6 +1050,7 @@ function TripsPage() {
 
 function VehicleComparisonPage() {
   const [selectedVehicleIds, setSelectedVehicleIds] = useState(null);
+  const [vehiclePickerOpen, setVehiclePickerOpen] = useState(false);
   const [driverFilter, setDriverFilter] = useState("");
   const [routeFilter, setRouteFilter] = useState("");
   const [dateFrom, setDateFrom] = useState("");
@@ -958,28 +1149,47 @@ function VehicleComparisonPage() {
       <section className="comparison-filters">
         <div className="comparison-vehicle-picker">
           <strong>Vehicles</strong>
-          <div className="comparison-vehicle-list">
-            {(vehiclesQuery.data || []).map((vehicle) => (
-              <label key={vehicle._id}>
-                <input
-                  type="checkbox"
-                  checked={selectedVehicleIds === null || selectedVehicleIds.includes(vehicle._id)}
-                  onChange={(event) => setSelectedVehicleIds((current) => {
-                    if (current === null) {
-                      return event.target.checked
-                        ? null
-                        : (vehiclesQuery.data || []).filter((item) => item._id !== vehicle._id).map((item) => item._id);
-                    }
-                    return event.target.checked
-                      ? [...current, vehicle._id]
-                      : current.filter((id) => id !== vehicle._id);
-                  })}
-                />
-                {vehicle.registrationNumber}
-              </label>
-            ))}
-          </div>
-          <button type="button" className="text-button" onClick={() => setSelectedVehicleIds(null)}>Select all vehicles</button>
+          <button
+            type="button"
+            className="comparison-vehicle-dropdown"
+            aria-haspopup="listbox"
+            aria-expanded={vehiclePickerOpen}
+            onClick={() => setVehiclePickerOpen((open) => !open)}
+          >
+            <span>{selectedVehicleIds === null
+              ? "All vehicles"
+              : selectedVehicleIds.length
+                ? `${selectedVehicleIds.length} vehicle${selectedVehicleIds.length === 1 ? "" : "s"} selected`
+                : "No vehicles selected"}</span>
+            <span aria-hidden="true">{vehiclePickerOpen ? "▲" : "▼"}</span>
+          </button>
+          {vehiclePickerOpen && (
+            <div className="comparison-vehicle-menu" role="listbox" aria-multiselectable="true">
+              <div className="comparison-vehicle-menu-actions">
+                <button type="button" className="text-button" onClick={() => setSelectedVehicleIds(null)}>Select all</button>
+                <button type="button" className="text-button" onClick={() => setSelectedVehicleIds([])}>Clear</button>
+              </div>
+              <div className="comparison-vehicle-list">
+                {(vehiclesQuery.data || []).map((vehicle) => (
+                  <label key={vehicle._id}>
+                    <input
+                      type="checkbox"
+                      checked={selectedVehicleIds === null || selectedVehicleIds.includes(vehicle._id)}
+                      onChange={(event) => setSelectedVehicleIds((current) => {
+                        const allIds = (vehiclesQuery.data || []).map((item) => item._id);
+                        const currentIds = current === null ? allIds : current;
+                        const nextIds = event.target.checked
+                          ? [...new Set([...currentIds, vehicle._id])]
+                          : currentIds.filter((id) => id !== vehicle._id);
+                        return nextIds.length === allIds.length ? null : nextIds;
+                      })}
+                    />
+                    <span>{vehicle.registrationNumber}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         <label>Driver<select value={driverFilter} onChange={(event) => setDriverFilter(event.target.value)}>
           <option value="">All drivers</option><option value="unassigned">Unassigned</option>
@@ -1150,6 +1360,7 @@ function TripCalculatorPage() {
                     type="number"
                     name={field.name}
                     min="0"
+                    max="999999999999.99"
                     step="0.01"
                     value={values[field.name]}
                     onChange={updateValue}
@@ -1180,6 +1391,7 @@ function TripCalculatorPage() {
                     type="number"
                     name={field.name}
                     min="0"
+                    max="999999999999.99"
                     step="0.01"
                     value={values[field.name]}
                     onChange={updateValue}
@@ -1231,6 +1443,17 @@ function BalancesPage() {
     },
     onError: (error) => toast.error(error.message || "Could not clear this balance.")
   });
+  const updatePod = useMutation({
+    mutationFn: ({ tripId, podStatus }) => api(`/trips/${tripId}/pod`, {
+      method: "PATCH",
+      body: JSON.stringify({ podStatus })
+    }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["trips"] });
+      toast.success("POD status updated.");
+    },
+    onError: (error) => toast.error(error.message || "Could not update POD status.")
+  });
 
   function markCleared(trip) {
     if (window.confirm(`Mark the balance for ${trip.tripNumber} as cleared? This will prevent further edits.`)) {
@@ -1279,7 +1502,7 @@ function BalancesPage() {
           {selectedTrips.length ? (
             <div className="table-panel">
               <table className="trips-table">
-                <thead><tr><th>Trip / Date</th><th>Route</th><th>Vehicle</th><th>Remaining balance</th><th>Status</th><th>Actions</th></tr></thead>
+                <thead><tr><th>Trip / Date</th><th>Route</th><th>Vehicle</th><th>Remaining balance</th><th>Status</th><th>POD Status</th><th>Actions</th></tr></thead>
                 <tbody>{selectedTrips.map((trip) => {
                   const cleared = balanceStatus === "cleared";
                   return (
@@ -1287,8 +1510,9 @@ function BalancesPage() {
                       <td><strong>{trip.tripNumber}</strong><small>{formatTripDate(trip.tripDate)}</small></td>
                       <td><TripRouteSummary trip={trip} /></td>
                       <td>{trip.vehicleId?.registrationNumber || "Vehicle unavailable"}</td>
-                      <td className="balance-due">{formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td>
+                      <td className="balance-due">{cleared ? formatRupees("0") : formatRupees(centsToMoney(calculateTripBalanceCents(trip)))}</td>
                       <td><span className={`balance-state ${cleared ? "cleared" : "pending"}`}>{cleared ? "Cleared" : "Pending"}</span></td>
+                      <td><select value={trip.podStatus === "delivered" ? "delivered" : "pending"} disabled={updatePod.isPending} onChange={(event) => updatePod.mutate({ tripId: trip._id, podStatus: event.target.value })}><option value="pending">Pending</option><option value="delivered">Delivered</option></select></td>
                       <td><div className="trip-actions">
                         {!cleared && <>
                           <button className="icon-action" aria-label={`Edit balance ${trip.tripNumber}`} title="Edit pending trip" onClick={() => setEditingTrip(trip)}><Pencil size={16} /></button>
@@ -1585,7 +1809,7 @@ function TripFormModal({ trip = null, onClose }) {
 }
 
 function MoneyField({ label, name, value, onChange }) {
-  return <label>{label} (₹)<input type="number" min="0" step="0.01" name={name} value={value} onChange={onChange} required /></label>;
+  return <label>{label} (₹)<input type="number" min="0" max="999999999999.99" step="0.01" name={name} value={value} onChange={onChange} required /></label>;
 }
 
 function decimalString(value) {
@@ -1855,6 +2079,7 @@ function DriversPage() {
   const [showForm, setShowForm] = useState(false);
   const [editingDriver, setEditingDriver] = useState(null);
   const [viewingDriver, setViewingDriver] = useState(null);
+  const vehicles = useQuery({ queryKey: ["vehicles", "driver-assignment"], queryFn: () => api("/vehicles?limit=100") });
   const drivers = useQuery({
     queryKey: ["drivers", search, status],
     queryFn: () => api(`/drivers?${new URLSearchParams({
@@ -1886,12 +2111,14 @@ function DriversPage() {
       ) : drivers.data?.length ? (
         <div className="table-panel">
           <table>
-            <thead><tr><th>Driver</th><th>Contact</th><th>Address</th><th>Status</th><th>Documents</th><th>Action</th></tr></thead>
+            <thead><tr><th>Driver</th><th>Contact</th><th>Joining Date</th><th>Salary</th><th>Assigned Vehicle</th><th>Status</th><th>Documents</th><th>Action</th></tr></thead>
             <tbody>{drivers.data.map((driver) => (
               <tr key={driver._id}>
                 <td><strong>{driver.fullName}</strong></td>
                 <td>{driver.mobile}</td>
-                <td>{driver.address}</td>
+                <td>{toDateInput(driver.joiningDate) || "—"}</td>
+                <td>{formatRupees(decimalString(driver.salaryAmount) || "0")}</td>
+                <td>{driver.assignedVehicleId?.registrationNumber || vehicles.data?.find((vehicle) => vehicle._id === (typeof driver.assignedVehicleId === "object" ? driver.assignedVehicleId?._id : driver.assignedVehicleId))?.registrationNumber || "—"}</td>
                 <td><span className={`status ${driver.status}`}>{driver.status}</span></td>
                 <td>{driver.documentsUploaded || 0} uploaded</td>
                 <td><div className="trip-actions">
@@ -2003,6 +2230,7 @@ function DriverFormFields({ driver, onClose }) {
     drivingLicenseImage: driver?.drivingLicenseImage || ""
   }));
   const [error, setError] = useState("");
+  const vehicles = useQuery({ queryKey: ["vehicles", "driver-form"], queryFn: () => api("/vehicles?limit=100") });
   const saveDriver = useMutation({
     mutationFn: (data) => api(driver ? `/drivers/${driver._id}` : "/drivers", {
       method: driver ? "PATCH" : "POST",
@@ -2032,6 +2260,9 @@ function DriverFormFields({ driver, onClose }) {
       mobile: String(form.get("mobile")).trim(),
       address: String(form.get("address")).trim(),
       status: String(form.get("status")),
+      joiningDate: String(form.get("joiningDate")),
+      salaryAmount: Number(form.get("salaryAmount") || 0),
+      assignedVehicleId: String(form.get("assignedVehicleId") || ""),
       ...documents
     });
   }
@@ -2046,8 +2277,11 @@ function DriverFormFields({ driver, onClose }) {
         <form className="driver-form" onSubmit={submit}>
           <div className="driver-form-grid">
             <label>Driver name<input name="fullName" defaultValue={driver?.fullName || ""} required minLength={2} maxLength={100} /></label>
-            <label>Contact number<input name="mobile" type="tel" defaultValue={driver?.mobile || ""} required minLength={10} maxLength={20} /></label>
+            <label>Contact number<input name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" defaultValue={driver?.mobile || ""} required minLength={10} maxLength={10} title="Enter exactly 10 digits" /></label>
             <label className="driver-form-wide">Address<input name="address" defaultValue={driver?.address || ""} required maxLength={250} /></label>
+            <label>Joining Date<input name="joiningDate" type="date" defaultValue={toDateInput(driver?.joiningDate)} required /></label>
+            <label>Salary Amount<input name="salaryAmount" type="number" min="0" step="0.01" defaultValue={decimalString(driver?.salaryAmount) || "0"} /></label>
+            <label>Assigned Vehicle<select name="assignedVehicleId" defaultValue={typeof driver?.assignedVehicleId === "object" ? driver.assignedVehicleId?._id : driver?.assignedVehicleId || ""}><option value="">Unassigned</option>{vehicles.data?.map((vehicle) => <option value={vehicle._id} key={vehicle._id}>{vehicle.registrationNumber}</option>)}</select></label>
             <label>Status<select name="status" defaultValue={driver?.status || "active"}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
           </div>
           <div className="driver-documents-heading"><h3>Identity & driving documents</h3><span>JPG, PNG or WebP · up to 512 KB each</span></div>
@@ -2225,7 +2459,7 @@ function ProfileSettings({ session }) {
               </label>
               <label>
                 <span className="profile-field-label">Phone number</span>
-                <span className="profile-input-wrap"><Phone size={17} /><input name="mobile" type="tel" defaultValue={session.user?.mobile || ""} required minLength={10} maxLength={20} placeholder="Enter phone number" /></span>
+                <span className="profile-input-wrap"><Phone size={17} /><input name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" defaultValue={session.user?.mobile || ""} required minLength={10} maxLength={10} title="Enter exactly 10 digits" placeholder="Enter 10-digit phone number" /></span>
               </label>
             </div>
           </section>
@@ -2258,11 +2492,11 @@ function ProfileSettings({ session }) {
               </label>
               <label>
                 <span className="profile-field-label">PIN code</span>
-                <span className="profile-input-wrap"><Hash size={17} /><input name="pinCode" defaultValue={session.business?.pinCode || ""} maxLength={12} placeholder="Postal PIN code" /></span>
+                <span className="profile-input-wrap"><Hash size={17} /><input name="pinCode" inputMode="numeric" pattern="[0-9]{6}" defaultValue={session.business?.pinCode || ""} maxLength={6} title="Enter a 6-digit PIN code" placeholder="Postal PIN code" /></span>
               </label>
               <label className="profile-field-wide">
                 <span className="profile-field-label">GSTIN <span className="profile-optional">Optional</span></span>
-                <span className="profile-input-wrap"><BadgeCheck size={17} /><input name="gstin" defaultValue={session.business?.gstin || ""} maxLength={20} placeholder="Enter GST identification number" /></span>
+                <span className="profile-input-wrap"><BadgeCheck size={17} /><input name="gstin" pattern="[A-Za-z0-9]{15}" defaultValue={session.business?.gstin || ""} maxLength={15} title="Enter a 15-character GSTIN" placeholder="Enter GST identification number" /></span>
               </label>
             </div>
           </section>
@@ -2295,7 +2529,7 @@ function AuthScreen() {
       : {
           name: form.get("name"), email: form.get("email"), mobile: form.get("mobile"),
           password: form.get("password"), businessName: form.get("businessName"),
-          ownerName: form.get("ownerName"), city: form.get("city"), state: form.get("state")
+          ownerName: form.get("name")
         };
     try {
       const session = await api(`/auth/${action}`, { method: "POST", body: JSON.stringify(body) });
@@ -2320,21 +2554,29 @@ function AuthScreen() {
     <div className="auth-layout">
       <section className="auth-brand">
         <div className="brand-mark large"><Truck size={30} /></div>
-        <h1>Transport Hisab</h1>
-        <p>Simple business accounts for Indian motor owners.</p>
+        <div className="auth-brand-copy">
+          <span className="auth-brand-kicker">Transport finance, simplified</span>
+          <h1>Transport Hisab</h1>
+          <p>One premium workspace for fleet operations, trip profits and business balances.</p>
+        </div>
+        <div className="auth-brand-features">
+          <span><BadgeCheck size={17} /> Real-time trip margins</span>
+          <span><BadgeCheck size={17} /> Fleet and party accounts</span>
+          <span><BadgeCheck size={17} /> Clear financial overview</span>
+        </div>
       </section>
       <section className="auth-card">
+        <div className="auth-card-mark"><Truck size={24} /></div>
         <h2>{mode === "login" ? "Welcome back" : "Create your business"}</h2>
+        <p className="auth-card-subtitle">{mode === "login" ? "Sign in to manage your transport business." : "Set up your workspace in a few simple steps."}</p>
         <form onSubmit={submit}>
           {mode === "register" && <>
-            <label>Your Name<input name="name" required /></label>
-            <label>Business Name<input name="businessName" required /></label>
-            <label>Owner Name<input name="ownerName" required /></label>
-            <div className="form-row"><label>Mobile<input name="mobile" required /></label><label>City<input name="city" /></label></div>
-            <label>State<input name="state" /></label>
+            <label>Full name<input name="name" required minLength={2} maxLength={100} placeholder="Enter your full name" /></label>
+            <label>Business name<input name="businessName" required minLength={2} maxLength={120} placeholder="Enter transport business name" /></label>
+            <label>Mobile number<input name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" required minLength={10} maxLength={10} title="Enter exactly 10 digits" placeholder="10-digit mobile number" /></label>
           </>}
-          <label>Email<input name="email" type="email" required /></label>
-          <label>Password<input name="password" type="password" required minLength={8} /></label>
+          <label>Email<input name="email" type="email" required maxLength={254} /></label>
+          <label>Password<input name="password" type="password" required minLength={8} maxLength={128} /></label>
           {error && <div className="form-error">{error}</div>}
           <button className="primary-button auth-submit" type="submit">{mode === "login" ? "Login" : "Create Account"}</button>
         </form>
