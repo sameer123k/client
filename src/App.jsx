@@ -2552,6 +2552,13 @@ function AuthScreen() {
 
   return (
     <div className="auth-layout">
+      <div className="auth-mobile-header" aria-label="Transport Hisab">
+        <div className="brand-mark"><Truck size={22} /></div>
+        <div>
+          <strong>Transport Hisab</strong>
+          <span>Transport finance, simplified</span>
+        </div>
+      </div>
       <section className="auth-brand">
         <div className="brand-mark large"><Truck size={30} /></div>
         <div className="auth-brand-copy">
@@ -2571,19 +2578,40 @@ function AuthScreen() {
         <p className="auth-card-subtitle">{mode === "login" ? "Sign in to manage your transport business." : "Set up your workspace in a few simple steps."}</p>
         <form onSubmit={submit}>
           {mode === "register" && <>
-            <label>Full name<input name="name" required minLength={2} maxLength={100} placeholder="Enter your full name" /></label>
-            <label>Business name<input name="businessName" required minLength={2} maxLength={120} placeholder="Enter transport business name" /></label>
-            <label>Mobile number<input name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" required minLength={10} maxLength={10} title="Enter exactly 10 digits" placeholder="10-digit mobile number" /></label>
+            <label>Full name<input name="name" required minLength={2} maxLength={100} placeholder="Enter your full name" autoComplete="name" /></label>
+            <label>Business name<input name="businessName" required minLength={2} maxLength={120} placeholder="Enter transport business name" autoComplete="organization" /></label>
+            <label>Mobile number<input name="mobile" type="tel" inputMode="numeric" pattern="[0-9]{10}" required minLength={10} maxLength={10} title="Enter exactly 10 digits" placeholder="10-digit mobile number" autoComplete="tel" /></label>
           </>}
-          <label>Email<input name="email" type="email" required maxLength={254} /></label>
-          <label>Password<input name="password" type="password" required minLength={8} maxLength={128} /></label>
+          <label>Email address<input name="email" type="email" required maxLength={254} placeholder="you@example.com" autoComplete="email" /></label>
+          <label>Password<input name="password" type="password" required minLength={8} maxLength={128} placeholder={mode === "login" ? "Enter your password" : "Minimum 8 characters"} autoComplete={mode === "login" ? "current-password" : "new-password"} /></label>
           {error && <div className="form-error">{error}</div>}
           <button className="primary-button auth-submit" type="submit">{mode === "login" ? "Login" : "Create Account"}</button>
         </form>
         <button className="mode-switch" onClick={() => { setMode(mode === "login" ? "register" : "login"); setError(""); }}>
           {mode === "login" ? "New business? Create an account" : "Already registered? Login"}
         </button>
+        <div className="auth-card-trust">
+          <BadgeCheck size={15} />
+          <span>Secure access for your transport business</span>
+        </div>
       </section>
+      <section className="auth-mobile-details" aria-label="Transport Hisab benefits">
+        <div>
+          <CircleDollarSign size={19} />
+          <span><strong>Trip profits</strong><small>Track every earning</small></span>
+        </div>
+        <div>
+          <Wallet size={19} />
+          <span><strong>Clear balances</strong><small>Know what is due</small></span>
+        </div>
+        <div>
+          <Truck size={19} />
+          <span><strong>Fleet control</strong><small>Manage operations</small></span>
+        </div>
+      </section>
+      <footer className="auth-mobile-footer">
+        <p>Built for transport businesses that move every day.</p>
+      </footer>
     </div>
   );
 }
