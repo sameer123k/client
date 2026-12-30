@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BadgeCheck, Bell, Building2, BusFront, Calculator, Camera, CheckCircle2, GitCompareArrows,
   CircleDollarSign, Eye, Hash, LayoutDashboard, LifeBuoy, LogOut, Mail, MapPin, Menu,
-  MessageCircle, Pencil, Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet,
+  MessageCircle, Pencil, Phone, Search, Settings, Trash2, Truck, UserRound, Users, Wallet, CreditCard,
   X, XCircle
 } from "lucide-react";
 import { api } from "./services/api";
@@ -73,8 +73,35 @@ const navSections = [
       { label: "Balances", to: "/balances", icon: Wallet },
       { label: "Profile Settings", to: "/settings", icon: Settings }
     ]
+  },
+  {
+    title: "Billing",
+    items: [{ label: "Subscription", to: "/subscription", icon: CreditCard }]
   }
 ];
+
+const PAYMENT_APPROVED_DISMISSED_KEY = "subscription-payment-approved-dismissed";
+
+function getDismissedPaymentNotifications() {
+  try {
+    const value = JSON.parse(window.localStorage.getItem(PAYMENT_APPROVED_DISMISSED_KEY) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistDismissedPaymentNotification(id) {
+  if (!id) return;
+  try {
+    const dismissed = getDismissedPaymentNotifications();
+    if (!dismissed.includes(id)) {
+      window.localStorage.setItem(PAYMENT_APPROVED_DISMISSED_KEY, JSON.stringify([...dismissed, id]));
+    }
+  } catch {
+    // Notification state is still dismissed for the current page lifecycle.
+  }
+}
 
 export default function App() {
   return (
@@ -88,6 +115,8 @@ function AppContent() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [routeLoading, setRouteLoading] = useState(false);
+  const location = useLocation();
   const queryClient = useQueryClient();
   const toast = useToast();
   const toastRef = useRef(toast);
@@ -97,11 +126,37 @@ function AppContent() {
     queryFn: () => api("/auth/me").catch(() => null),
     retry: false
   });
+
+  useEffect(() => {
+    setRouteLoading(true);
+    const timer = window.setTimeout(() => setRouteLoading(false), 350);
+    return () => window.clearTimeout(timer);
+  }, [location.pathname]);
+  const systemStatusQuery = useQuery({
+    queryKey: ["system-status"],
+    queryFn: () => api("/public/system-status"),
+    retry: false,
+    refetchInterval: 60 * 1000
+  });
   const notificationTrips = useQuery({
     queryKey: ["notifications", "trips"],
     queryFn: fetchAllTrips,
     enabled: Boolean(sessionQuery.data),
     retry: false
+  });
+  const subscriptionQuery = useQuery({
+    queryKey: ["subscription", "state"],
+    queryFn: () => api("/subscriptions/state"),
+    enabled: Boolean(sessionQuery.data),
+    retry: false,
+    refetchInterval: 60 * 1000
+  });
+  const subscriptionPlansQuery = useQuery({
+    queryKey: ["subscription", "plans"],
+    queryFn: () => api("/subscriptions/plans"),
+    enabled: Boolean(sessionQuery.data),
+    retry: false,
+    refetchInterval: 60 * 1000
   });
 
   useEffect(() => {
@@ -143,7 +198,33 @@ function AppContent() {
   }
 
   const session = sessionQuery.data;
+  const subscriptionState = subscriptionQuery.data?.subscription;
+  const subscriptionExpired = subscriptionState && (
+    subscriptionState.status !== "trial" && subscriptionState.status !== "active"
+  ) || (subscriptionState?.expiresAt && new Date(subscriptionState.expiresAt).getTime() <= Date.now());
+  const subscriptionRemainingMilliseconds = subscriptionState?.expiresAt
+    ? new Date(subscriptionState.expiresAt).getTime() - Date.now()
+    : 0;
+  const showSubscriptionCountdown = subscriptionRemainingMilliseconds > 0 &&
+    subscriptionRemainingMilliseconds < 10 * 24 * 60 * 60 * 1000;
+  if (systemStatusQuery.data?.maintenance?.enabled) {
+    const maintenance = systemStatusQuery.data.maintenance;
+    return (
+      <div className="maintenance-screen">
+        <div className="maintenance-card">
+          <div className="maintenance-icon"><Settings size={30} /></div>
+          <span className="eyebrow">Scheduled maintenance</span>
+          <h1>We'll be back shortly</h1>
+          <p>{maintenance.message}</p>
+          {maintenance.expectedCompletionAt && (
+            <small>Expected completion: {new Date(maintenance.expectedCompletionAt).toLocaleString()}</small>
+          )}
+        </div>
+      </div>
+    );
+  }
   if (!session) return <AuthScreen />;
+  const announcements = systemStatusQuery.data?.announcements || [];
 
   const pendingDeliveredTrips = (notificationTrips.data || []).filter((trip) =>
     trip.tripStatus !== "cancelled" &&
@@ -167,6 +248,12 @@ function AppContent() {
 
   return (
     <div className="app-shell">
+      {routeLoading && (
+        <div className="global-route-loader" role="status" aria-live="polite" aria-label="Loading page">
+          <span className="global-loader-spinner" />
+          <strong>Loading…</strong>
+        </div>
+      )}
       {sidebarOpen && <button className="sidebar-backdrop" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
       <aside className={`sidebar ${sidebarOpen ? "open" : ""}`}>
         <div className="brand">
@@ -181,13 +268,24 @@ function AppContent() {
           </div>
           <button className="sidebar-close" onClick={() => setSidebarOpen(false)}><X size={18} /></button>
         </div>
+        {showSubscriptionCountdown && (
+          <div className="sidebar-countdown">
+            <span>{subscriptionState.status === "trial" ? "Trial expires in" : "Subscription expires in"}</span>
+            <Countdown expiresAt={subscriptionState.expiresAt} compact/>
+          </div>
+        )}
         <nav className="nav-list" aria-label="Main navigation">
           {navSections.map((section) => (
             <section className="nav-section" key={section.title}>
               <h2 className="nav-section-title">{section.title}</h2>
               <div className="nav-section-links">
                 {section.items.map((item) => (
-                  <NavItem key={item.to} {...item} onNavigate={() => setSidebarOpen(false)} />
+                  <NavItem
+                    key={item.to}
+                    {...item}
+                    locked={Boolean(subscriptionExpired && item.to !== "/subscription" && item.to !== "/settings")}
+                    onNavigate={() => setSidebarOpen(false)}
+                  />
                 ))}
               </div>
             </section>
@@ -219,8 +317,11 @@ function AppContent() {
             <LogoutButton />
           </div>
         </header>
+        {subscriptionExpired && location.pathname !== "/subscription" ? (
+          <SubscriptionExpiredScreen />
+        ) : (
         <Routes>
-          <Route path="/" element={<Dashboard />} />
+          <Route path="/" element={<Dashboard announcements={announcements} />} />
           <Route path="/vehicles" element={<VehiclesPage />} />
           <Route path="/trips" element={<TripsPage />} />
           <Route path="/vehicle-comparison" element={<VehicleComparisonPage />} />
@@ -230,8 +331,10 @@ function AppContent() {
           <Route path="/drivers" element={<DriversPage />} />
           <Route path="/parties" element={<TransportersPage />} />
           <Route path="/settings" element={<ProfileSettings session={session} />} />
+          <Route path="/subscription" element={<SubscriptionPage subscriptionQuery={subscriptionQuery} plansQuery={subscriptionPlansQuery} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        )}
       </main>
       {notificationsOpen && (
         <>
@@ -291,10 +394,6 @@ function SupportWidget() {
             <MessageCircle size={19} />
             <span><strong>Chat on WhatsApp</strong><small>Message us for assistance</small></span>
           </a>
-          <a className="support-contact support-call" href="tel:+919416401768">
-            <Phone size={19} />
-            <span><strong>Call us</strong><small>+91 94164 01768</small></span>
-          </a>
         </section>
       )}
       <button
@@ -311,9 +410,16 @@ function SupportWidget() {
   );
 }
 
-function NavItem({ label, to, icon: Icon, onNavigate }) {
+function NavItem({ label, to, icon: Icon, locked = false, onNavigate }) {
   const location = useLocation();
   const active = location.pathname === to || (to !== "/" && location.pathname.startsWith(to));
+  if (locked) {
+    return (
+      <span className="nav-item nav-item-locked" title="Subscription required" aria-disabled="true">
+        <Icon size={18} /><span>{label}</span><span className="nav-lock">Locked</span>
+      </span>
+    );
+  }
   return (
     <Link className={`nav-item ${active ? "active" : ""}`} to={to} onClick={onNavigate}>
       <Icon size={18} /><span>{label}</span>
@@ -347,7 +453,259 @@ function LogoutButton() {
   );
 }
 
-function Dashboard() {
+function Countdown({ expiresAt, compact = false }) {
+  const [remaining, setRemaining] = useState(Math.max(0, new Date(expiresAt).getTime() - Date.now()));
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setRemaining(Math.max(0, new Date(expiresAt).getTime() - Date.now()));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+  const totalSeconds = Math.floor(remaining / 1000);
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const tone = remaining < 86400000 ? "danger" : remaining <= 259200000 ? "warning" : "success";
+  return (
+    <div className={`countdown countdown-${tone} ${compact ? "countdown-compact" : ""}`}>
+      <strong>{String(days).padStart(2, "0")} Days</strong><span>:</span>
+      <strong>{String(hours).padStart(2, "0")} Hours</strong><span>:</span>
+      <strong>{String(minutes).padStart(2, "0")} Minutes</strong><span>:</span>
+      <strong>{String(seconds).padStart(2, "0")} Seconds</strong>
+    </div>
+  );
+}
+
+function SubscriptionExpiredScreen() {
+  return (
+    <div className="subscription-expired-page">
+      <div className="subscription-expired-card">
+        <div className="subscription-lock-icon"><CreditCard size={34}/></div>
+        <h1>Your subscription has expired.</h1>
+        <p>Please select a plan and make payment to continue using our services.</p>
+        <Link className="primary-button" to="/subscription">View Plans</Link>
+        <Link className="secondary-button" to="/subscription">Make Payment</Link>
+      </div>
+    </div>
+  );
+}
+
+function SubscriptionPage({ subscriptionQuery, plansQuery }) {
+  const toast = useToast();
+  const plans = plansQuery?.data || [];
+  const [billingCycle, setBillingCycle] = useState("monthly");
+  const [selectedPlan, setSelectedPlan] = useState(null);
+  const [utr, setUtr] = useState("");
+  const [screenshotUrl, setScreenshotUrl] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
+  const [upiCopied, setUpiCopied] = useState(false);
+  const plansLoading = Boolean(plansQuery?.isLoading);
+  const paymentSettingsQuery = useQuery({
+    queryKey: ["subscription", "payment-settings"],
+    queryFn: () => api("/subscriptions/payment-settings"),
+    retry: false,
+    staleTime: 0,
+    refetchInterval: 10 * 1000
+  });
+  const [notifications, setNotifications] = useState([]);
+  const [currentPlanCode, setCurrentPlanCode] = useState("");
+  const [dismissedPaymentNotifications, setDismissedPaymentNotifications] = useState(
+    () => getDismissedPaymentNotifications()
+  );
+  const state = subscriptionQuery.data;
+  const subscriptionExpired = state?.subscription && (
+    state.subscription.status !== "trial" &&
+    state.subscription.status !== "active"
+  ) || (state?.subscription?.expiresAt && new Date(state.subscription.expiresAt).getTime() <= Date.now());
+  const visibleNotifications = notifications.filter((item) =>
+    !(subscriptionExpired && item.title === "Payment approved") &&
+    !(item.title === "Payment approved" && dismissedPaymentNotifications.includes(item._id))
+  );
+  useEffect(() => {
+    api("/subscriptions/notifications").then(setNotifications).catch(() => {});
+    api("/subscriptions/state").then((state) => setCurrentPlanCode(state.plan?.code || "")).catch(() => {});
+  }, []);
+  useEffect(() => {
+    const approved = notifications.find((item) =>
+      item.title === "Payment approved" &&
+      !dismissedPaymentNotifications.includes(item._id)
+    );
+    if (!approved) return undefined;
+    const timer = window.setTimeout(() => {
+      dismissPaymentNotification(approved._id);
+    }, 15 * 1000);
+    return () => window.clearTimeout(timer);
+
+    function dismissPaymentNotification(id) {
+      persistDismissedPaymentNotification(id);
+      setDismissedPaymentNotifications((current) =>
+        current.includes(id) ? current : [...current, id]
+      );
+    }
+  }, [notifications, dismissedPaymentNotifications]);
+  function uploadScreenshot(event) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Please upload an image.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setScreenshotUrl(String(reader.result));
+    reader.readAsDataURL(file);
+  }
+  async function submitPayment(event) {
+    event.preventDefault();
+    setSubmitting(true);
+    try {
+      await api("/subscriptions/payments", {
+        method: "POST",
+        body: JSON.stringify({ planId: selectedPlan._id, billingCycle, utr, screenshotUrl })
+      });
+      setSubmitted(true);
+    } catch (error) {
+      toast.error(error.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+  async function copyUpiId() {
+    const upiId = settings?.upiId;
+    if (!upiId) return;
+    try {
+      await navigator.clipboard.writeText(upiId);
+      setUpiCopied(true);
+      window.setTimeout(() => setUpiCopied(false), 1800);
+    } catch {
+      toast.error("Unable to copy UPI ID.");
+    }
+  }
+  if (plansLoading) return <div className="page"><div className="empty-list">Loading subscription plans…</div></div>;
+  if (submitted) {
+    return (
+      <div className="modal-backdrop" role="presentation">
+        <section className="payment-success" role="dialog" aria-modal="true" aria-label="Payment submitted">
+          <CheckCircle2 size={46}/>
+          <h1>Thank You!</h1>
+          <p>Your payment is under review. Our team will verify your payment and aims to activate your services within 2–3 hours.</p>
+          <button className="primary-button" onClick={() => { setSubmitted(false); setSelectedPlan(null); setUtr(""); setScreenshotUrl(""); }}>Done</button>
+        </section>
+      </div>
+    );
+  }
+  const settings = paymentSettingsQuery.data || state?.paymentSettings;
+  const getPlanPrice = (plan) => {
+    const base = billingCycle === "monthly" ? plan.monthlyPrice : plan.yearlyPrice;
+    const discount = billingCycle === "monthly" ? plan.discounts?.monthly : plan.discounts?.yearly;
+    return Math.round(base * (1 - (discount || 0) / 100));
+  };
+  const amount = selectedPlan ? getPlanPrice(selectedPlan) : 0;
+  return (
+    <div className="page subscription-page">
+      <div className="page-heading">
+        <div><p className="eyebrow">Billing & subscription</p><h1>Choose your plan</h1><p className="dashboard-heading-copy">Manage your fleet growth with a flexible vehicle-based plan.</p></div>
+      </div>
+      {state?.subscription && (
+        <section className="subscription-status-card">
+          <div><span className="eyebrow">Current subscription</span><h2>{state.subscription.status === "trial" ? "7-day free trial" : state.plan?.name || "Active subscription"}</h2></div>
+          <Countdown expiresAt={state.subscription.expiresAt}/>
+        </section>
+      )}
+      {visibleNotifications.length > 0 && (
+        <section className="subscription-notifications">
+          {visibleNotifications.map((item) => (
+            <article key={item._id}>
+              <CheckCircle2 size={18}/>
+              <div><strong>{item.title}</strong><span>{item.message}</span></div>
+              {item.title === "Payment approved" && (
+                <button
+                  type="button"
+                  aria-label="Dismiss payment approved message"
+                  onClick={() => {
+                    persistDismissedPaymentNotification(item._id);
+                    setDismissedPaymentNotifications((current) =>
+                      current.includes(item._id) ? current : [...current, item._id]
+                    );
+                  }}
+                >
+                  <X size={16}/>
+                </button>
+              )}
+            </article>
+          ))}
+        </section>
+      )}
+      <div className="billing-toggle" role="group" aria-label="Billing cycle">
+        <button className={billingCycle === "monthly" ? "active" : ""} onClick={() => setBillingCycle("monthly")}>Monthly</button>
+        <button className={billingCycle === "yearly" ? "active" : ""} onClick={() => setBillingCycle("yearly")}>Yearly <span>Save more</span></button>
+      </div>
+      <div className="pricing-grid">
+        {plans.map((plan) => (
+          <article className={`pricing-card ${plan.recommended ? "recommended" : ""}`} key={plan._id}>
+            {plan.recommended && <span className="recommended-badge">Recommended</span>}
+            {currentPlanCode === plan.code && <span className="current-plan-badge">Current plan</span>}
+            <h2>{plan.name}</h2>
+            <p>{plan.truckMin === plan.truckMax ? `${plan.truckMax} trucks` : `${plan.truckMin}–${plan.truckMax} trucks`}</p>
+            <div className="price">
+              <strong>₹{getPlanPrice(plan).toLocaleString("en-IN")}</strong>
+              <span>/ {billingCycle === "monthly" ? "month" : "year"}</span>
+            </div>
+            {billingCycle === "yearly" && (
+              <p className="yearly-savings">Save ₹{Math.max(0, plan.monthlyPrice * 12 - plan.yearlyPrice).toLocaleString("en-IN")} annually</p>
+            )}
+            {plan.features?.length > 0 && <ul>{plan.features.map((feature) => <li key={feature}><CheckCircle2 size={16}/>{feature}</li>)}</ul>}
+            <button className={plan.recommended ? "primary-button" : "secondary-button"} onClick={() => setSelectedPlan(plan)}>
+              {currentPlanCode === plan.code ? "Renew / Extend" : "Subscribe / Upgrade"}
+            </button>
+          </article>
+        ))}
+      </div>
+      {selectedPlan && (
+        <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setSelectedPlan(null)}>
+          <section className="payment-modal" role="dialog" aria-modal="true" aria-label="Submit subscription payment">
+            <header><div><span className="eyebrow">Secure payment</span><h2>{selectedPlan.name} · {billingCycle}</h2></div><button onClick={() => setSelectedPlan(null)} aria-label="Close payment modal"><X size={20}/></button></header>
+            <form onSubmit={submitPayment}>
+              <div className="payment-summary"><span>Final payable amount</span><strong>₹{amount.toLocaleString("en-IN")}</strong></div>
+              <div className="payment-details">
+                <div className="payment-merchant">
+                  <span className="payment-merchant-label">Pay to</span>
+                  <strong>{settings?.merchantName || "Merchant"}</strong>
+                </div>
+                {settings?.paymentMethod === "qr" ? (
+                  <div className="payment-qr-instruction">
+                    <Camera size={18}/>
+                    <span>Scan the QR code below to complete your payment</span>
+                  </div>
+                ) : (
+                  <div className="upi-payment-card">
+                    <span className="upi-payment-label">UPI ID</span>
+                    <button type="button" className={`upi-id ${upiCopied ? "copied" : ""}`} onClick={copyUpiId} disabled={!settings?.upiId}>
+                      <code>{settings?.upiId || "Not configured"}</code>
+                      <span>{upiCopied ? "Copied" : "Copy"}</span>
+                    </button>
+                    <small>Tap the highlighted UPI ID to copy it</small>
+                  </div>
+                )}
+                {settings?.paymentInstructions && <p className="payment-instructions">{settings.paymentInstructions}</p>}
+              </div>
+              {settings?.paymentMethod === "qr" && settings?.qrCodeUrl && <img className="payment-qr" src={settings.qrCodeUrl} alt="Payment QR code"/>}
+              {settings?.paymentMethod === "upi" ? (
+                <label>Transaction reference / UTR<input value={utr} onChange={(e) => setUtr(e.target.value)} minLength={6} maxLength={80} required/></label>
+              ) : (
+                <label>Payment screenshot<input type="file" accept="image/*" onChange={uploadScreenshot} required/></label>
+              )}
+              <button className="primary-button" disabled={submitting || (settings?.paymentMethod === "upi" ? utr.trim().length < 6 : !screenshotUrl)}>{submitting ? "Submitting…" : "Submit Payment"}</button>
+            </form>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Dashboard({ announcements = [] }) {
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
   const [expandedTransporterId, setExpandedTransporterId] = useState("");
   const vehicles = useQuery({
@@ -379,6 +737,18 @@ function Dashboard() {
   const activeVehicleTrips = vehicleTrips.filter((trip) => trip.tripStatus !== "cancelled");
   return (
     <div className="page">
+      {announcements.length > 0 && (
+        <div className="breaking-news" aria-label="Breaking news">
+          <span className="breaking-news-label">Breaking News</span>
+          <marquee behavior="scroll" direction="left" scrollamount="5">
+            {announcements.map((item) => (
+              <span className="breaking-news-item" key={item._id}>
+                <strong>{item.title}</strong> — {item.body}
+              </span>
+            ))}
+          </marquee>
+        </div>
+      )}
       <div className="page-heading">
         <div>
           <p className="eyebrow">Today</p>
@@ -420,15 +790,15 @@ function Dashboard() {
           action={<Link className="dashboard-card-action" to="/trips">View Trips</Link>}
         />
         <StatCard
-          title="Monthly Profit / Loss"
-          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(month.profit))}
-          detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus trip expenses"}
-        />
-        <StatCard
           title="Total Drivers"
           value={driversQuery.isLoading ? "—" : String(driversQuery.data?.length ?? 0)}
           detail={`${driversQuery.data?.filter((driver) => driver.status === "active").length ?? 0} active`}
           action={<Link className="dashboard-card-action" to="/drivers">View</Link>}
+        />
+        <StatCard
+          title="Monthly Profit / Loss"
+          value={tripsQuery.isLoading || tripsQuery.isError ? "—" : formatRupees(centsToMoney(month.profit))}
+          detail={tripsQuery.isError ? "Trip data unavailable" : "Income minus trip expenses"}
         />
       </div>
       <section className="dashboard-charts">
